@@ -3,7 +3,7 @@
 //  Analisa mendalam setelah market tutup untuk prediksi besok
 // ============================================================
 
-import { calculateAllIndicators, getTechnicalSummary, SMA, EMA, RSI } from './indicators.js';
+import { calculateAllIndicators, getTechnicalSummary, ATR } from './indicators.js';
 import { getBandarmologySummary } from './bandarmology.js';
 
 /**
@@ -258,8 +258,8 @@ function generatePrediction(data, indicators, bandar, patterns, volumeProfile) {
     else if (bullishPct < 45) { prediction = 'POTENSI TURUN'; bias = 'bearish'; }
     else { prediction = 'SIDEWAYS'; bias = 'neutral'; }
 
-    // Estimated range for tomorrow
-    const atr = calculateATR(data, 14);
+    // Estimated range for tomorrow — use ATR from indicators
+    const atr = indicators.atr ? indicators.atr[data.length - 1] ?? 0 : calculateATR(data, 14);
     const expectedHigh = c.close + atr * (bullishPct > 50 ? 1.2 : 0.5);
     const expectedLow = c.close - atr * (bullishPct < 50 ? 1.2 : 0.5);
 
