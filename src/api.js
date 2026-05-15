@@ -2,8 +2,8 @@
 //  api.js — Data service with backend proxy for real IDX data
 // ============================================================
 
-// Backend proxy (runs on port 3001)
-const API_BASE = 'http://localhost:3001/api';
+// Backend proxy — configurable via VITE_API_BASE env variable
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3001/api';
 
 // Comprehensive IDX stocks (fallback if backend unavailable)
 const FALLBACK_STOCKS = [
@@ -32,6 +32,9 @@ const FALLBACK_STOCKS = [
     { symbol: 'MYOR.JK', name: 'Mayora Indah', sector: 'Consumer' },
     { symbol: 'KLBF.JK', name: 'Kalbe Farma', sector: 'Farmasi' },
     { symbol: 'SIDO.JK', name: 'Industri Jamu Sido Muncul', sector: 'Farmasi' },
+    { symbol: 'KAEF.JK', name: 'Kimia Farma', sector: 'Farmasi' },
+    { symbol: 'DVLA.JK', name: 'Darya-Varia Laboratoria', sector: 'Farmasi' },
+    { symbol: 'TSPC.JK', name: 'Tempo Scan Pacific', sector: 'Farmasi' },
     { symbol: 'CPIN.JK', name: 'Charoen Pokphand', sector: 'Agrikultur' },
     { symbol: 'JPFA.JK', name: 'Japfa Comfeed', sector: 'Agrikultur' },
     { symbol: 'AALI.JK', name: 'Astra Agro Lestari', sector: 'Agrikultur' },
@@ -67,6 +70,17 @@ const FALLBACK_STOCKS = [
     { symbol: 'BIRD.JK', name: 'Blue Bird', sector: 'Transportation' },
     { symbol: 'MTEL.JK', name: 'Dayamitra Telekomunikasi', sector: 'Telekomunikasi' },
     { symbol: 'FREN.JK', name: 'Smartfren Telecom', sector: 'Telekomunikasi' },
+    { symbol: 'KAEF.JK', name: 'Kimia Farma', sector: 'Farmasi' },
+    { symbol: 'DVLA.JK', name: 'Darya-Varia Laboratoria', sector: 'Farmasi' },
+    { symbol: 'TSPC.JK', name: 'Tempo Scan Pacific', sector: 'Farmasi' },
+    { symbol: 'GIAA.JK', name: 'Garuda Indonesia', sector: 'Transportation' },
+    { symbol: 'SMDR.JK', name: 'Samudera Indonesia', sector: 'Transportation' },
+    { symbol: 'RAJA.JK', name: 'Rukun Raharja', sector: 'Energy' },
+    { symbol: 'ELSA.JK', name: 'Elnusa', sector: 'Energy' },
+    { symbol: 'HELI.JK', name: 'Helicopter Indonesia', sector: 'Transportation' },
+    { symbol: 'DSSA.JK', name: 'Dian Swastika Sentosa', sector: 'Mining' },
+    { symbol: 'MBAP.JK', name: 'Mitrabara Adiperdana', sector: 'Mining' },
+    { symbol: 'BUMI.JK', name: 'Bumi Resources', sector: 'Mining' },
 ];
 
 // Dynamic stock list (loaded from backend)
@@ -290,33 +304,37 @@ export async function fetchMultipleQuotes(symbols) {
 
     if (await checkBackend()) {
         try {
-            // Batch in groups of 10 to avoid URL length issues
+            // Batch in groups of 10 — fetch ALL batches in PARALLEL
             const batches = [];
             for (let i = 0; i < symbols.length; i += 10) {
                 batches.push(symbols.slice(i, i + 10));
             }
 
+            const batchResults = await Promise.allSettled(
+                batches.map(batch =>
+                    fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(batch.join(','))}`)
+                        .then(r => r.ok ? r.json() : null)
+                )
+            );
+
             const allQuotes = [];
-            for (const batch of batches) {
-                const res = await fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(batch.join(','))}`);
-                if (res.ok) {
-                    const json = await res.json();
-                    const results = json.quoteResponse?.result || [];
-                    allQuotes.push(...results.map(q => ({
-                        symbol: q.symbol,
-                        name: q.shortName || q.longName || q.symbol,
-                        price: q.regularMarketPrice || 0,
-                        change: q.regularMarketChange || 0,
-                        changePercent: q.regularMarketChangePercent || 0,
-                        volume: q.regularMarketVolume || 0,
-                        avgVolume: q.averageDailyVolume3Month || 0,
-                        marketCap: q.marketCap || 0,
-                        high: q.regularMarketDayHigh || 0,
-                        low: q.regularMarketDayLow || 0,
-                        open: q.regularMarketOpen || 0,
-                        previousClose: q.regularMarketPreviousClose || 0,
-                    })));
-                }
+            for (const result of batchResults) {
+                if (result.status !== 'fulfilled' || !result.value) continue;
+                const results = result.value.quoteResponse?.result || [];
+                allQuotes.push(...results.map(q => ({
+                    symbol: q.symbol,
+                    name: q.shortName || q.longName || q.symbol,
+                    price: q.regularMarketPrice || 0,
+                    change: q.regularMarketChange || 0,
+                    changePercent: q.regularMarketChangePercent || 0,
+                    volume: q.regularMarketVolume || 0,
+                    avgVolume: q.averageDailyVolume3Month || 0,
+                    marketCap: q.marketCap || 0,
+                    high: q.regularMarketDayHigh || 0,
+                    low: q.regularMarketDayLow || 0,
+                    open: q.regularMarketOpen || 0,
+                    previousClose: q.regularMarketPreviousClose || 0,
+                })));
             }
 
             if (allQuotes.length > 0) {

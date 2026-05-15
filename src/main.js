@@ -1,12 +1,12 @@
 // ============================================================
-//  main.js — IDX Screener Pro Application
+//  main.js — IDX Screener Pro Application (v3 — Fixed & Enhanced)
 // ============================================================
 import './style.css';
 import { createChart, ColorType, CrosshairMode, CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-charts';
 import { IDX_STOCKS, SECTORS, fetchChartData, fetchQuote, fetchMultipleQuotes, formatIDR, formatVolume, searchStocks, loadIDXStocks, fetchAnalysis } from './api.js';
-import { calculateAllIndicators, getTechnicalSummary, SMA } from './indicators.js';
+import { calculateAllIndicators, getTechnicalSummary } from './indicators.js';
 import { getBandarmologySummary } from './bandarmology.js';
-import { screenStock, filterStocks } from './screening.js';
+import { screenStock, filterStocks, sortByPerspective } from './screening.js';
 import { analyzeEOD, calculateMarketBreadth } from './eod.js';
 
 // ── State ──────────────────────────────────────────────────
@@ -24,11 +24,13 @@ let state = {
   chart: null,
   candleSeries: null,
   volumeSeries: null,
+  chartResizeObserver: null,   // track for cleanup
   refreshInterval: null,
   activeTab: 'technical',
   filters: {},
   eodData: null,
   marketBreadth: null,
+  screenerPerspective: 'all',  // active perspective in screener
 };
 
 // ── Initialize ─────────────────────────────────────────────
@@ -37,34 +39,23 @@ async function init() {
   renderLayout();
   bindEvents();
 
-  // Load IDX stock list from backend (extended list)
-  loadIDXStocks().then(() => {
-    // Re-render watchlist with updated stock list
-    renderWatchlist();
-  });
+  loadIDXStocks().then(() => { renderWatchlist(); });
 
-  // Load initial data
   try {
     await loadStockData(state.selectedSymbol);
   } catch (e) {
     console.error('Init load failed:', e);
   }
 
-  // Always remove loading overlay
   const loader = document.getElementById('loading-overlay');
   if (loader) {
     loader.classList.add('fade-out');
     setTimeout(() => loader.remove(), 600);
   }
 
-  // Re-render chart after overlay removed
-  setTimeout(() => {
-    if (state.chartData) {
-      updateChart(state.chartData.data);
-    }
-  }, 700);
+  setTimeout(() => { if (state.chartData) updateChart(state.chartData.data); }, 700);
 
-  // Auto-refresh every 30s
+  // Auto-refresh every 30s — stored for cleanup
   state.refreshInterval = setInterval(() => {
     loadStockData(state.selectedSymbol, true);
   }, 30000);
@@ -113,6 +104,17 @@ function renderLayout() {
         </div>
         <div class="sidebar-section">
           <div class="sidebar-title">🔍 Filter Screener</div>
+          <div class="filter-group">
+            <label class="filter-label">Perspektif Screening</label>
+            <select class="filter-select" id="filter-perspective">
+              <option value="all">📊 Semua Perspektif</option>
+              <option value="momentum">📈 Momentum</option>
+              <option value="reversal">↩️ Reversal / Oversold</option>
+              <option value="breakout">🚀 Breakout</option>
+              <option value="bandarmology">🏦 Bandarmologi</option>
+              <option value="value">💎 Value</option>
+            </select>
+          </div>
           <div class="filter-group">
             <label class="filter-label">Sinyal</label>
             <select class="filter-select" id="filter-signal">
@@ -355,7 +357,7 @@ async function loadStockData(symbol, silent = false) {
         resistance: ep.resistance,
         resistance2: ep.r2 || ep.resistance,
         recommendation: lastRsi < 35 ? 'ENTRY' : lastRsi > 70 ? 'AVOID (OVERBOUGHT)' : 'WAIT',
-        pivots: { pp: ep.pivotPoint, r1: ep.r1, r2: ep.r2, s1: ep.s1, s2: ep.s2 },
+        pivots: { pp: ep.pivotPoint, r1: ep.r1, r2: ep.r2, r3: ep.r3 || ep.r2, s1: ep.s1, s2: ep.s2, s3: ep.s3 || ep.s2 },
       };
     }
   } else {
@@ -437,7 +439,11 @@ function updateChart(data) {
     return;
   }
 
-  // Clear old chart
+  // Cleanup: disconnect previous ResizeObserver and destroy previous chart
+  if (state.chartResizeObserver) {
+    state.chartResizeObserver.disconnect();
+    state.chartResizeObserver = null;
+  }
   if (state.chart) {
     try { state.chart.remove(); } catch (e) { }
     state.chart = null;
@@ -572,11 +578,12 @@ function updateChart(data) {
     }
   }
 
-  // Resize handler
+  // Resize handler — stored so we can disconnect later
   const ro = new ResizeObserver(() => {
     chart.applyOptions({ width: container.clientWidth });
   });
   ro.observe(container);
+  state.chartResizeObserver = ro;
 
   chart.timeScale().fitContent();
   state.chart = chart;
@@ -1045,8 +1052,48 @@ function renderBandarTab(container) {
             `).join('')}
           </div>
         ` : ''}
+
+        ${b.institutionalSignals?.length > 0 ? `
+          <div style="margin-top:var(--space-lg)">
+            <div class="card-title">🏛️ Institutional Footprint</div>
+            ${b.institutionalSignals.map(s => `
+              <div class="indicator-row">
+                <span class="indicator-name">${s.date}</span>
+                <span class="indicator-value ${s.type === 'INSTITUTIONAL_BUY' ? 'positive' : 'negative'}" style="font-size:0.75rem">
+                  ${s.type === 'INSTITUTIONAL_BUY' ? '🟢 BUY' : '🔴 SELL'} ${s.volRatio}x vol
+                </span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
       </div>
     </div>
+
+    <!-- Extra metrics row -->
+    <div class="grid-4 animate-in" style="margin-top:var(--space-lg)">
+      <div class="stat-card">
+        <div class="stat-value ${b.cmf > 0 ? 'positive' : b.cmf < 0 ? 'negative' : ''}">${b.cmf?.toFixed(3) ?? 'N/A'}</div>
+        <div class="stat-label">CMF (20)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" style="color:${b.pvtTrend === 'NAIK' ? 'var(--green)' : 'var(--red)'}">${b.pvtTrend ?? '—'}</div>
+        <div class="stat-label">PVT Tren</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" style="color:var(--accent-cyan)">${b.obvDivergence?.type?.replace('_', ' ') ?? 'NONE'}</div>
+        <div class="stat-label">OBV Divergence</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${b.inflowDays}/10</div>
+        <div class="stat-label">Inflow Days</div>
+      </div>
+    </div>
+    ${b.obvDivergence ? `
+      <div class="card" style="margin-top:var(--space-lg);border-left:3px solid ${b.obvDivergence.type.includes('BULLISH') ? 'var(--green)' : 'var(--red)'}">
+        <div style="font-size:0.8rem"><strong>${b.obvDivergence.type.replace(/_/g, ' ')}</strong></div>
+        <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:4px">${b.obvDivergence.desc}</div>
+      </div>
+    ` : ''}
   `;
 }
 
@@ -1198,15 +1245,36 @@ function renderEODTab(container) {
 
 function renderScreenerTab(container) {
   const stocks = state.screenedStocks;
+  const persp  = state.screenerPerspective;
+
+  const perspLabels = {
+    all:          '📊 Semua',
+    momentum:     '📈 Momentum',
+    reversal:     '↩️ Reversal',
+    breakout:     '🚀 Breakout',
+    bandarmology: '🏦 Bandarmologi',
+    value:        '💎 Value',
+  };
 
   container.innerHTML = `
     <div class="card animate-in">
-      <div class="card-title">📋 Hasil Screening — ${stocks.length} saham</div>
+      <!-- Perspective Tabs -->
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:var(--space-lg)">
+        ${Object.entries(perspLabels).map(([k, v]) => `
+          <button class="chart-range-btn ${persp === k ? 'active' : ''}" data-persp="${k}" style="font-size:0.7rem">
+            ${v}
+          </button>`).join('')}
+      </div>
+
+      <div class="card-title">📋 Hasil Screening — ${stocks.length} saham
+        ${persp !== 'all' ? `<span style="color:var(--accent-cyan);font-size:0.7rem;text-transform:none">perspektif: ${perspLabels[persp]}</span>` : ''}
+      </div>
+
       ${stocks.length === 0 ? `
         <div class="empty-state">
           <div class="empty-state-icon">🔍</div>
           <div>Klik "Jalankan Screener" di sidebar untuk memulai screening</div>
-          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:var(--space-sm)">Proses ini akan menganalisis ${IDX_STOCKS.length} saham IDX</div>
+          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:var(--space-sm)">Menganalisis ${IDX_STOCKS.length} saham IDX dari berbagai perspektif</div>
         </div>
       ` : `
         <div style="overflow-x:auto">
@@ -1215,32 +1283,55 @@ function renderScreenerTab(container) {
               <tr>
                 <th>Kode</th>
                 <th>Harga</th>
-                <th>Perubahan</th>
-                <th>Volume</th>
+                <th>%</th>
+                <th>Vol</th>
                 <th>RSI</th>
                 <th>Sinyal</th>
-                <th>Fase Bandar</th>
+                ${persp === 'all' ? `
+                  <th>Momentum</th>
+                  <th>Reversal</th>
+                  <th>Breakout</th>
+                  <th>Bandar</th>
+                  <th>Value</th>
+                ` : `<th>${perspLabels[persp]}</th><th>Alasan</th>`}
                 <th>Entry</th>
               </tr>
             </thead>
             <tbody>
               ${stocks.map(s => {
-    const rsi = s.indicators.rsi[s.data.length - 1];
-    const signal = s.techSummary.signal;
-    const phase = s.bandar?.overallPhase?.replace('EARLY_', '').replace('ACCUMULATION', 'Akum').replace('DISTRIBUTION', 'Dist').replace('NEUTRAL', 'Netral') || 'N/A';
-    const phaseClass = s.bandar?.overallPhase?.includes('ACCUMULATION') ? 'positive' : s.bandar?.overallPhase?.includes('DISTRIBUTION') ? 'negative' : '';
+    const n   = s.data.length - 1;
+    const rsi = s.indicators.rsi[n];
+    const sig = s.techSummary.signal;
+    const p   = s.perspectives;
+    const scoreBar = (score) => {
+      const color = score >= 70 ? 'var(--green)' : score >= 50 ? 'var(--yellow)' : 'var(--red)';
+      return `<div style="display:flex;align-items:center;gap:4px">
+        <div style="width:40px;height:6px;background:rgba(55,65,81,0.5);border-radius:3px;overflow:hidden">
+          <div style="height:100%;width:${score}%;background:${color};border-radius:3px"></div>
+        </div>
+        <span style="font-size:0.65rem;color:${color}">${score}</span>
+      </div>`;
+    };
     return `
-                  <tr data-symbol="${s.symbol}">
-                    <td><strong style="font-family:var(--font-mono);color:var(--accent-cyan)">${s.symbol.replace('.JK', '')}</strong></td>
-                    <td style="font-family:var(--font-mono)">${formatIDR(s.lastPrice)}</td>
-                    <td class="${s.change >= 0 ? 'positive' : 'negative'}" style="font-family:var(--font-mono)">${s.change >= 0 ? '+' : ''}${s.change.toFixed(2)}%</td>
-                    <td style="font-family:var(--font-mono)">${formatVolume(s.volume)}</td>
-                    <td class="${getColorClass(rsi, 30, 70)}" style="font-family:var(--font-mono)">${rsi?.toFixed(1) ?? 'N/A'}</td>
-                    <td><span class="signal-badge signal-${signal.toLowerCase().replace(' ', '-')}" style="font-size:0.6rem">${signal}</span></td>
-                    <td class="${phaseClass}">${phase}</td>
-                    <td><span class="signal-badge ${s.entryPoint?.recommendation?.includes('ENTRY') ? 'signal-buy' : 'signal-neutral'}" style="font-size:0.6rem">${s.entryPoint?.recommendation || 'N/A'}</span></td>
-                  </tr>
-                `;
+      <tr data-symbol="${s.symbol}">
+        <td><strong style="font-family:var(--font-mono);color:var(--accent-cyan)">${s.symbol.replace('.JK', '')}</strong></td>
+        <td style="font-family:var(--font-mono)">${formatIDR(s.lastPrice)}</td>
+        <td class="${s.change >= 0 ? 'positive' : 'negative'}" style="font-family:var(--font-mono)">${s.change >= 0 ? '+' : ''}${s.change.toFixed(2)}%</td>
+        <td style="font-family:var(--font-mono)">${formatVolume(s.volume)}</td>
+        <td class="${getColorClass(rsi, 30, 70)}" style="font-family:var(--font-mono)">${rsi?.toFixed(1) ?? 'N/A'}</td>
+        <td><span class="signal-badge signal-${sig.toLowerCase().replace(' ', '-')}" style="font-size:0.6rem">${sig}</span></td>
+        ${persp === 'all' ? `
+          <td>${p ? scoreBar(p.momentum.score) : '—'}</td>
+          <td>${p ? scoreBar(p.reversal.score) : '—'}</td>
+          <td>${p ? scoreBar(p.breakout.score) : '—'}</td>
+          <td>${p ? scoreBar(p.bandarmology.score) : '—'}</td>
+          <td>${p ? scoreBar(p.value.score) : '—'}</td>
+        ` : `
+          <td>${p ? scoreBar(p[persp]?.score ?? 0) : '—'}</td>
+          <td style="font-size:0.7rem;color:var(--text-secondary);max-width:200px">${p?.[persp]?.reasons?.slice(0, 2).join(' · ') || '—'}</td>
+        `}
+        <td><span class="signal-badge ${s.entryPoint?.recommendation?.includes('ENTRY') ? 'signal-buy' : 'signal-neutral'}" style="font-size:0.6rem">${s.entryPoint?.recommendation || 'N/A'}</span></td>
+      </tr>`;
   }).join('')}
             </tbody>
           </table>
@@ -1248,53 +1339,71 @@ function renderScreenerTab(container) {
       `}
     </div>
   `;
+
+  // Bind perspective buttons
+  container.querySelectorAll('[data-persp]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.screenerPerspective = btn.dataset.persp;
+      const sorted = sortByPerspective(
+        state.screenedStocks,
+        btn.dataset.persp === 'all' ? 'overall' : btn.dataset.persp
+      );
+      state.screenedStocks = sorted;
+      renderTabContent('screener');
+    });
+  });
 }
 
-// ── Load Screener Data ─────────────────────────────────────
+// ── Load Screener Data — Parallelized ──────────────────────
 
 async function loadScreenerData() {
   const btn = document.getElementById('btn-screen');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '⏳ Screening...';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Menyiapkan...'; }
 
   const filters = {
-    signal: document.getElementById('filter-signal')?.value || '',
-    rsiBelow: parseFloat(document.getElementById('filter-rsi')?.value) || null,
+    signal:      document.getElementById('filter-signal')?.value || '',
+    rsiBelow:    parseFloat(document.getElementById('filter-rsi')?.value) || null,
     bandarPhase: document.getElementById('filter-bandar')?.value || '',
-    entryOnly: document.getElementById('filter-entry-only')?.checked || false,
+    entryOnly:   document.getElementById('filter-entry-only')?.checked || false,
+    perspective: document.getElementById('filter-perspective')?.value || 'all',
   };
 
   const sectorFilter = document.getElementById('filter-sector')?.value || '';
   let stockList = IDX_STOCKS;
-  if (sectorFilter) {
-    stockList = IDX_STOCKS.filter(s => s.sector === sectorFilter);
+  if (sectorFilter) stockList = IDX_STOCKS.filter(s => s.sector === sectorFilter);
+
+  // Parallel fetch in batches of 8
+  const BATCH_SIZE = 8;
+  const batches = [];
+  for (let i = 0; i < stockList.length; i += BATCH_SIZE) {
+    batches.push(stockList.slice(i, i + BATCH_SIZE));
   }
 
   const results = [];
   let processed = 0;
 
-  for (const stock of stockList) {
-    try {
-      const chartResult = await fetchChartData(stock.symbol, '6mo');
-      if (chartResult) {
-        const screened = screenStock(chartResult);
-        if (screened) results.push(screened);
-      }
-    } catch (e) {
-      console.warn(`Skipped ${stock.symbol}:`, e);
+  for (const batch of batches) {
+    const batchResults = await Promise.allSettled(
+      batch.map(async stock => {
+        const chartResult = await fetchChartData(stock.symbol, '6mo');
+        if (!chartResult) return null;
+        return screenStock(chartResult);
+      })
+    );
+    for (const r of batchResults) {
+      if (r.status === 'fulfilled' && r.value) results.push(r.value);
+      processed++;
     }
-    processed++;
-
     if (btn) btn.innerHTML = `⏳ ${processed}/${stockList.length}`;
   }
 
-  // Apply filters
-  state.screenedStocks = filterStocks(results, filters);
-
-  // Sort by signal strength
-  state.screenedStocks.sort((a, b) => b.techSummary.score - a.techSummary.score);
+  // Apply filters & sort
+  const filtered = filterStocks(results, { ...filters, perspective: filters.perspective === 'all' ? null : filters.perspective });
+  state.screenerPerspective = filters.perspective || 'all';
+  state.screenedStocks = sortByPerspective(
+    filtered,
+    filters.perspective === 'all' ? 'overall' : filters.perspective
+  );
 
   if (btn) {
     btn.disabled = false;

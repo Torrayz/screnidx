@@ -1,200 +1,322 @@
 // ============================================================
-//  bandarmology.js — Smart Money & Bandar Tracking
+//  bandarmology.js — Smart Money & Bandar Tracking (Enhanced)
 // ============================================================
 
 /**
- * Detect unusual volume (> 2x average)
+ * Compute rolling average volume (true 20-bar rolling, no bias at start)
+ */
+function rollingAvgVol(volumes, period = 20) {
+    return volumes.map((_, i) => {
+        const start = Math.max(0, i - period + 1);
+        const slice = volumes.slice(start, i + 1);
+        return slice.reduce((a, b) => a + b, 0) / slice.length;
+    });
+}
+
+/**
+ * Detect unusual volume days (> multiplier × 20-bar avg)
  */
 export function detectUnusualVolume(chartData, multiplier = 2) {
     const volumes = chartData.map(d => d.volume);
-    const avgVol20 = [];
-
-    for (let i = 0; i < volumes.length; i++) {
-        if (i < 20) {
-            let sum = 0;
-            for (let j = 0; j <= i; j++) sum += volumes[j];
-            avgVol20.push(sum / (i + 1));
-        } else {
-            let sum = 0;
-            for (let j = i - 19; j <= i; j++) sum += volumes[j];
-            avgVol20.push(sum / 20);
-        }
-    }
-
+    const avg = rollingAvgVol(volumes, 20);
     return chartData.map((d, i) => ({
         date: d.date,
         volume: d.volume,
-        avgVolume: avgVol20[i],
-        ratio: avgVol20[i] > 0 ? d.volume / avgVol20[i] : 0,
-        isUnusual: d.volume > avgVol20[i] * multiplier,
+        avgVolume: avg[i],
+        ratio: avg[i] > 0 ? d.volume / avg[i] : 0,
+        isUnusual: avg[i] > 0 && d.volume > avg[i] * multiplier,
     }));
 }
 
 /**
- * Accumulation / Distribution analysis
- * Based on CLV (Close Location Value) and volume
+ * Accumulation / Distribution Line (Williams AD)
  */
 export function accumulationDistribution(chartData) {
-    const result = [];
     let cumAD = 0;
-
-    for (let i = 0; i < chartData.length; i++) {
-        const { high, low, close, volume } = chartData[i];
+    return chartData.map(d => {
+        const { high, low, close, volume } = d;
         const range = high - low;
-        // CLV: Close Location Value
         const clv = range === 0 ? 0 : ((close - low) - (high - close)) / range;
         const adValue = clv * volume;
         cumAD += adValue;
-
-        result.push({
-            date: chartData[i].date,
+        return {
+            date: d.date,
             clv,
             adValue,
             cumAD,
-            // Positive CLV = accumulation, negative = distribution
             phase: clv > 0.3 ? 'ACCUMULATION' : clv < -0.3 ? 'DISTRIBUTION' : 'NEUTRAL',
-        });
+        };
+    });
+}
+
+/**
+ * Chaikin Money Flow (CMF) — more reliable than simple CLV
+ * Period = 20 bars
+ */
+export function chaikinMoneyFlow(chartData, period = 20) {
+    const result = [];
+    for (let i = 0; i < chartData.length; i++) {
+        if (i < period - 1) { result.push(null); continue; }
+        let mfvSum = 0, volSum = 0;
+        for (let j = i - period + 1; j <= i; j++) {
+            const { high, low, close, volume } = chartData[j];
+            const range = high - low;
+            const clv = range === 0 ? 0 : ((close - low) - (high - close)) / range;
+            mfvSum += clv * volume;
+            volSum += volume;
+        }
+        result.push(volSum === 0 ? 0 : mfvSum / volSum);
     }
     return result;
 }
 
 /**
- * Smart money detection via price-volume divergence
- * When price drops but volume increases AND close near high → smart money buying
- * When price rises but volume decreases → distribution possible
+ * Price-Volume Trend (PVT)
+ */
+export function priceVolumeTrend(chartData) {
+    const result = [0];
+    for (let i = 1; i < chartData.length; i++) {
+        const prev = chartData[i - 1].close;
+        const curr = chartData[i].close;
+        const pvt = result[i - 1] + ((curr - prev) / prev) * chartData[i].volume;
+        result.push(pvt);
+    }
+    return result;
+}
+
+/**
+ * Smart money detection — Enhanced with more signal types
  */
 export function smartMoneyDetection(chartData) {
-    const results = [];
+    const volumes = chartData.map(d => d.volume);
+    const avgVol = rollingAvgVol(volumes, 20);
 
-    for (let i = 1; i < chartData.length; i++) {
-        const prev = chartData[i - 1];
-        const curr = chartData[i];
+    return chartData.slice(1).map((curr, i) => {
+        const prev = chartData[i]; // i is offset by 1
         const priceChange = ((curr.close - prev.close) / prev.close) * 100;
         const volChange = prev.volume > 0 ? ((curr.volume - prev.volume) / prev.volume) * 100 : 0;
+        const volRatio = avgVol[i + 1] > 0 ? curr.volume / avgVol[i + 1] : 1;
         const range = curr.high - curr.low;
         const upperWick = range > 0 ? (curr.high - Math.max(curr.open, curr.close)) / range : 0;
         const lowerWick = range > 0 ? (Math.min(curr.open, curr.close) - curr.low) / range : 0;
         const bodyRatio = range > 0 ? Math.abs(curr.close - curr.open) / range : 0;
+        const closeLocation = range > 0 ? (curr.close - curr.low) / range : 0.5; // 0=low, 1=high
 
         let signal = 'NEUTRAL';
         let description = '';
 
-        // Smart money buying: price down/flat, volume up, close near high
-        if (priceChange <= 0 && volChange > 50 && curr.close > (curr.high + curr.low) / 2) {
+        // SMART BUY: harga turun/flat, volume tinggi, close dekat high (akumulasi bandar)
+        if (priceChange <= 0.5 && volRatio > 1.8 && closeLocation > 0.6) {
             signal = 'SMART_BUY';
-            description = 'Volume naik signifikan saat harga turun, close dekat high — potensi akumulasi bandar';
+            description = `Volume ${volRatio.toFixed(1)}x avg saat harga turun, close dekat high — akumulasi bandar`;
         }
-        // Smart money selling: price up, volume up significantly, long upper wick
-        else if (priceChange > 0 && volChange > 50 && upperWick > 0.4) {
+        // SMART SELL: harga naik, volume sangat tinggi, upper wick panjang (distribusi)
+        else if (priceChange > 0 && volRatio > 1.8 && upperWick > 0.35) {
             signal = 'SMART_SELL';
-            description = 'Harga naik dengan upper wick panjang & volume tinggi — distribusi bandar';
+            description = `Harga naik ${priceChange.toFixed(1)}% dgn upper wick panjang & vol ${volRatio.toFixed(1)}x — distribusi bandar`;
         }
-        // Quiet accumulation: low volume, small body, lower wick
-        else if (volChange < -30 && bodyRatio < 0.3 && lowerWick > 0.4) {
+        // QUIET ACCUMULATION: volume rendah, body kecil, lower wick dominan (diam-diam)
+        else if (volRatio < 0.6 && bodyRatio < 0.25 && lowerWick > 0.45) {
             signal = 'QUIET_ACCUMULATION';
-            description = 'Volume rendah, body kecil, lower wick — akumulasi diam-diam';
+            description = `Vol rendah ${volRatio.toFixed(1)}x, body kecil, lower wick panjang — akumulasi diam-diam`;
         }
-        // Breakout with volume
-        else if (priceChange > 3 && volChange > 100) {
+        // BREAKOUT: harga naik signifikan dengan volume meledak
+        else if (priceChange > 2.5 && volRatio > 2.5) {
             signal = 'BREAKOUT';
-            description = 'Breakout harga dengan volume sangat tinggi — momentum kuat';
+            description = `Breakout +${priceChange.toFixed(1)}% dgn vol ${volRatio.toFixed(1)}x avg — momentum kuat`;
+        }
+        // PANIC SELL: harga turun signifikan dengan volume meledak
+        else if (priceChange < -2.5 && volRatio > 2.5) {
+            signal = 'PANIC_SELL';
+            description = `Panic sell ${priceChange.toFixed(1)}% dgn vol ${volRatio.toFixed(1)}x avg — tekanan jual ekstrem`;
+        }
+        // REVERSAL SIGNAL: doji/hammer di area oversold volume tinggi
+        else if (Math.abs(priceChange) < 0.5 && bodyRatio < 0.15 && volRatio > 1.5) {
+            signal = 'REVERSAL_DOJI';
+            description = `Doji/spinning top dgn vol ${volRatio.toFixed(1)}x — potensi pembalikan arah`;
         }
 
-        results.push({
+        return {
             date: curr.date,
             priceChange: priceChange.toFixed(2),
             volChange: volChange.toFixed(2),
+            volRatio: volRatio.toFixed(2),
             signal,
             description,
-        });
-    }
-    return results;
+        };
+    });
 }
 
 /**
- * Estimate foreign vs domestic flow
- * (Simplified estimation based on volume patterns)
+ * Estimasi aliran dana asing vs domestik (simplified model)
+ * Real data butuh broker summary — ini estimasi via CLV + volume pattern
  */
 export function estimateForeignFlow(chartData) {
-    const results = [];
-
-    for (let i = 0; i < chartData.length; i++) {
-        const { open, high, low, close, volume } = chartData[i];
+    return chartData.map(d => {
+        const { open, high, low, close, volume } = d;
         const range = high - low;
         const clv = range === 0 ? 0 : ((close - low) - (high - close)) / range;
-
-        // Estimate: higher volume with positive CLV suggests foreign buying
-        // This is a simplification — real data requires broker summary
-        const estimatedForeignRatio = Math.max(0, Math.min(1, 0.5 + clv * 0.3));
-        const estimatedForeignVol = Math.round(volume * estimatedForeignRatio);
-        const estimatedDomesticVol = volume - estimatedForeignVol;
-
-        results.push({
-            date: chartData[i].date,
+        // Estimasi: CLV positif = lebih banyak foreign buy (simplifikasi)
+        const foreignRatio = Math.max(0, Math.min(1, 0.5 + clv * 0.3));
+        return {
+            date: d.date,
             totalVolume: volume,
-            estimatedForeignVol,
-            estimatedDomesticVol,
-            foreignRatio: (estimatedForeignRatio * 100).toFixed(1),
+            estimatedForeignVol: Math.round(volume * foreignRatio),
+            estimatedDomesticVol: Math.round(volume * (1 - foreignRatio)),
+            foreignRatio: (foreignRatio * 100).toFixed(1),
             netFlow: close >= open ? 'INFLOW' : 'OUTFLOW',
-        });
-    }
-    return results;
+        };
+    });
 }
 
 /**
- * Generate bandarmology summary
+ * Detect stealth accumulation phase using OBV divergence
+ * Harga turun/sideways tapi OBV naik = stealth accumulation
+ */
+export function detectOBVDivergence(chartData) {
+    if (chartData.length < 10) return null;
+    const recent = chartData.slice(-20);
+
+    // Compute OBV for recent window
+    let obv = 0;
+    const obvArr = recent.map((d, i) => {
+        if (i === 0) return 0;
+        if (d.close > recent[i - 1].close) obv += d.volume;
+        else if (d.close < recent[i - 1].close) obv -= d.volume;
+        return obv;
+    });
+
+    const priceStart = recent[0].close;
+    const priceEnd   = recent[recent.length - 1].close;
+    const obvStart   = obvArr[0];
+    const obvEnd     = obvArr[obvArr.length - 1];
+
+    const priceTrend = (priceEnd - priceStart) / priceStart * 100;
+    const obvTrend   = obvEnd - obvStart;
+
+    if (priceTrend < -1 && obvTrend > 0)  return { type: 'BULLISH_DIVERGENCE',  desc: 'Harga turun tapi OBV naik — stealth accumulation' };
+    if (priceTrend > 1  && obvTrend < 0)  return { type: 'BEARISH_DIVERGENCE',  desc: 'Harga naik tapi OBV turun — distribusi tersembunyi' };
+    if (Math.abs(priceTrend) < 1 && obvTrend > 0) return { type: 'SIDEWAYS_ACCUMULATION', desc: 'Harga sideways tapi OBV naik — akumulasi diam-diam' };
+    return null;
+}
+
+/**
+ * Institutional footprint: deteksi hari dengan volume sangat besar + close kuat
+ * Mengindikasikan pembelian institusional
+ */
+export function detectInstitutionalFootprint(chartData) {
+    const volumes = chartData.map(d => d.volume);
+    const avg = rollingAvgVol(volumes, 20);
+    const signals = [];
+
+    for (let i = 5; i < chartData.length; i++) {
+        const d = chartData[i];
+        const range = d.high - d.low;
+        const closeLocation = range > 0 ? (d.close - d.low) / range : 0.5;
+        const volRatio = avg[i] > 0 ? d.volume / avg[i] : 1;
+
+        // Institutional buy: volume > 3x avg, close di atas 70% range (strong close)
+        if (volRatio > 3 && closeLocation > 0.7 && d.close > d.open) {
+            signals.push({
+                date: d.date,
+                type: 'INSTITUTIONAL_BUY',
+                volRatio: volRatio.toFixed(1),
+                closeLocation: (closeLocation * 100).toFixed(0),
+                desc: `Vol ${volRatio.toFixed(1)}x avg, strong close — institutional buying`,
+            });
+        }
+        // Institutional sell: volume > 3x avg, close di bawah 30% range (weak close)
+        else if (volRatio > 3 && closeLocation < 0.3 && d.close < d.open) {
+            signals.push({
+                date: d.date,
+                type: 'INSTITUTIONAL_SELL',
+                volRatio: volRatio.toFixed(1),
+                closeLocation: (closeLocation * 100).toFixed(0),
+                desc: `Vol ${volRatio.toFixed(1)}x avg, weak close — institutional selling`,
+            });
+        }
+    }
+    return signals.slice(-10); // last 10 signals
+}
+
+/**
+ * Generate bandarmology summary — Enhanced
  */
 export function getBandarmologySummary(chartData) {
-    if (!chartData || chartData.length < 5) return null;
+    if (!chartData || chartData.length < 10) return null;
 
-    const unusualVol = detectUnusualVolume(chartData);
-    const ad = accumulationDistribution(chartData);
-    const smartMoney = smartMoneyDetection(chartData);
-    const foreignFlow = estimateForeignFlow(chartData);
+    const unusualVol   = detectUnusualVolume(chartData);
+    const ad           = accumulationDistribution(chartData);
+    const cmf          = chaikinMoneyFlow(chartData, 20);
+    const pvt          = priceVolumeTrend(chartData);
+    const smartMoney   = smartMoneyDetection(chartData);
+    const foreignFlow  = estimateForeignFlow(chartData);
+    const obvDiv       = detectOBVDivergence(chartData);
+    const institutional= detectInstitutionalFootprint(chartData);
 
-    // Recent signals (last 10 days)
-    const recentSmartMoney = smartMoney.slice(-10);
-    const recentUnusualVol = unusualVol.slice(-10).filter(v => v.isUnusual);
+    // Recent 10 days analysis
+    const recent10AD    = ad.slice(-10);
+    const recent10Smart = smartMoney.slice(-10);
+    const recent10UV    = unusualVol.slice(-10);
 
-    // Overall phase
-    const recentAD = ad.slice(-10);
-    const accCount = recentAD.filter(a => a.phase === 'ACCUMULATION').length;
-    const distCount = recentAD.filter(a => a.phase === 'DISTRIBUTION').length;
+    const accCount  = recent10AD.filter(a => a.phase === 'ACCUMULATION').length;
+    const distCount = recent10AD.filter(a => a.phase === 'DISTRIBUTION').length;
 
+    // Overall phase — also consider CMF
+    const lastCMF = cmf.filter(v => v !== null).slice(-1)[0] ?? 0;
     let overallPhase = 'NEUTRAL';
-    if (accCount >= 6) overallPhase = 'ACCUMULATION';
-    else if (distCount >= 6) overallPhase = 'DISTRIBUTION';
-    else if (accCount > distCount) overallPhase = 'EARLY_ACCUMULATION';
-    else if (distCount > accCount) overallPhase = 'EARLY_DISTRIBUTION';
+    if (accCount >= 6 || lastCMF > 0.15)       overallPhase = 'ACCUMULATION';
+    else if (distCount >= 6 || lastCMF < -0.15) overallPhase = 'DISTRIBUTION';
+    else if (accCount > distCount || lastCMF > 0.05) overallPhase = 'EARLY_ACCUMULATION';
+    else if (distCount > accCount || lastCMF < -0.05) overallPhase = 'EARLY_DISTRIBUTION';
 
-    // Smart money signals count
-    const smartBuys = recentSmartMoney.filter(s => s.signal === 'SMART_BUY' || s.signal === 'QUIET_ACCUMULATION').length;
-    const smartSells = recentSmartMoney.filter(s => s.signal === 'SMART_SELL').length;
-    const breakouts = recentSmartMoney.filter(s => s.signal === 'BREAKOUT').length;
+    // Smart money counts
+    const smartBuys  = recent10Smart.filter(s => s.signal === 'SMART_BUY' || s.signal === 'QUIET_ACCUMULATION').length;
+    const smartSells = recent10Smart.filter(s => s.signal === 'SMART_SELL' || s.signal === 'PANIC_SELL').length;
+    const breakouts  = recent10Smart.filter(s => s.signal === 'BREAKOUT').length;
 
-    // Money flow
-    const recentForeign = foreignFlow.slice(-10);
-    const inflowDays = recentForeign.filter(f => f.netFlow === 'INFLOW').length;
+    // Money flow days
+    const recentFF = foreignFlow.slice(-10);
+    const inflowDays = recentFF.filter(f => f.netFlow === 'INFLOW').length;
 
-    // Bandar meter (0-100)
+    // PVT trend
+    const pvtLast5  = pvt.slice(-5);
+    const pvtTrend  = pvtLast5[pvtLast5.length - 1] > pvtLast5[0] ? 'NAIK' : 'TURUN';
+
+    // Bandar meter (0–100) — multi-factor
     let bandarMeter = 50;
-    bandarMeter += (accCount - distCount) * 5;
-    bandarMeter += (smartBuys - smartSells) * 10;
-    bandarMeter += breakouts * 8;
+    bandarMeter += (accCount - distCount) * 4;
+    bandarMeter += (smartBuys - smartSells) * 8;
+    bandarMeter += breakouts * 6;
     bandarMeter += (inflowDays - 5) * 3;
-    bandarMeter = Math.max(0, Math.min(100, bandarMeter));
+    bandarMeter += lastCMF * 30;                       // CMF factor
+    if (obvDiv?.type === 'BULLISH_DIVERGENCE')  bandarMeter += 10;
+    if (obvDiv?.type === 'BEARISH_DIVERGENCE')  bandarMeter -= 10;
+    if (obvDiv?.type === 'SIDEWAYS_ACCUMULATION') bandarMeter += 7;
+    bandarMeter += institutional.filter(s => s.type === 'INSTITUTIONAL_BUY').length  * 5;
+    bandarMeter -= institutional.filter(s => s.type === 'INSTITUTIONAL_SELL').length * 5;
+    bandarMeter = Math.max(0, Math.min(100, Math.round(bandarMeter)));
 
     return {
         overallPhase,
         bandarMeter,
-        unusualVolumeCount: recentUnusualVol.length,
+        cmf: lastCMF,
+        pvtTrend,
+        obvDivergence: obvDiv,
+        unusualVolumeCount: recent10UV.filter(v => v.isUnusual).length,
         smartBuys,
         smartSells,
         breakouts,
         inflowDays,
         outflowDays: 10 - inflowDays,
-        recentSignals: recentSmartMoney.filter(s => s.signal !== 'NEUTRAL').slice(-5),
-        unusualVolDays: recentUnusualVol.slice(-5),
+        institutionalSignals: institutional,
+        recentSignals: recent10Smart
+            .filter(s => s.signal !== 'NEUTRAL')
+            .slice(-6)
+            .map(s => ({ ...s })),
+        unusualVolDays: recent10UV
+            .filter(v => v.isUnusual)
+            .slice(-5),
         adData: ad,
         foreignFlowData: foreignFlow,
     };
