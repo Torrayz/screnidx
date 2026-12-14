@@ -14,6 +14,8 @@ dist-ssr
 
 # Python
 .venv
+.pytest_cache
+data/
 __pycache__
 *.pyc
 

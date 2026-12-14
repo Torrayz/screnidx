@@ -103,23 +103,31 @@ function calculateEntryPoint(data, indicators, bandar) {
     else if (bandar?.bandarMeter > 70) recommendation = 'ENTRY (BANDAR)';
     else if (rsi !== null && rsi > 70) recommendation = 'AVOID (OVERBOUGHT)';
 
+    const smartRound = (v) => {
+        if (v === null || v === undefined || !Number.isFinite(v)) return 0;
+        if (v >= 1000) return Math.round(v * 100) / 100;
+        if (v >= 10) return Math.round(v * 1000) / 1000;
+        if (v >= 0.5) return Math.round(v * 100000) / 100000;
+        return Math.round(v * 1000000) / 1000000;
+    };
+
     return {
         currentPrice: last.close,
-        entryPrice:   Math.round(entryPrice),
+        entryPrice:   smartRound(entryPrice),
         entryReason,
-        stopLoss:     Math.round(stopLoss),
+        stopLoss:     smartRound(stopLoss),
         stopLossPercent: stopLossPercent.toFixed(2),
-        target1:      Math.round(target1),
+        target1:      smartRound(target1),
         target1Percent: target1Percent.toFixed(2),
-        target2:      Math.round(target2),
+        target2:      smartRound(target2),
         target2Percent: target2Percent.toFixed(2),
         riskReward,
-        support:      Math.round(support),
-        support2:     Math.round(support2),
-        resistance:   Math.round(resistance),
-        resistance2:  Math.round(resistance2),
+        support:      smartRound(support),
+        support2:     smartRound(support2),
+        resistance:   smartRound(resistance),
+        resistance2:  smartRound(resistance2),
         recommendation,
-        pivots: { pp: Math.round(pp), r1: Math.round(r1), r2: Math.round(r2), r3: Math.round(r3), s1: Math.round(s1), s2: Math.round(s2), s3: Math.round(s3) },
+        pivots: { pp: smartRound(pp), r1: smartRound(r1), r2: smartRound(r2), r3: smartRound(r3), s1: smartRound(s1), s2: smartRound(s2), s3: smartRound(s3) },
     };
 }
 
@@ -275,23 +283,27 @@ export function filterStocks(screenedStocks, filters) {
             if (filters.signal === 'NEUTRAL' && sig !== 'NEUTRAL')       return false;
         }
 
-        // RSI filters
-        const n   = stock.data.length - 1;
-        const rsi = stock.indicators.rsi[n];
-        if (filters.rsiBelow && (rsi === null || rsi > filters.rsiBelow)) return false;
-        if (filters.rsiAbove && (rsi === null || rsi < filters.rsiAbove)) return false;
+        // RSI filters (supports both server-side and client-side items)
+        const rsi = stock.rsi !== undefined
+            ? stock.rsi
+            : (stock.data && stock.indicators ? stock.indicators.rsi[stock.data.length - 1] : null);
+        if (filters.rsiBelow && (rsi === null || rsi === undefined || rsi > filters.rsiBelow)) return false;
+        if (filters.rsiAbove && (rsi === null || rsi === undefined || rsi < filters.rsiAbove)) return false;
 
         // Volume filter
         if (filters.volumeAbove && stock.volume < filters.volumeAbove) return false;
 
-        // Bandar phase filter
-        if (filters.bandarPhase && !stock.bandar?.overallPhase?.includes(filters.bandarPhase)) return false;
+        // Bandar / Smart Money phase filter
+        const phase = stock.overallPhase || stock.wyckoffPhase || stock.bandar?.overallPhase || '';
+        if (filters.bandarPhase && !phase.includes(filters.bandarPhase)) return false;
 
         // Entry-only filter
-        if (filters.entryOnly && !stock.entryPoint?.recommendation?.includes('ENTRY')) return false;
+        const rec = stock.entryPoint?.recommendation || '';
+        if (filters.entryOnly && !(rec.includes('ENTRY') || rec.includes('ACCUMULATE') || rec.includes('BUY'))) return false;
 
         // Minimum bandar meter
-        if (filters.bandarMeterMin && (stock.bandar?.bandarMeter ?? 0) < filters.bandarMeterMin) return false;
+        const meter = stock.bandarMeter ?? stock.bandar?.bandarMeter ?? 0;
+        if (filters.bandarMeterMin && meter < filters.bandarMeterMin) return false;
 
         return true;
     });

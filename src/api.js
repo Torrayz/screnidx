@@ -1,206 +1,218 @@
 // ============================================================
-//  api.js — Data service with backend proxy for real IDX data
+//  api.js — Multi-Market Data Client (IDX • Crypto • Stablecoins • Macro)
 // ============================================================
 
-// Backend proxy — configurable via VITE_API_BASE env variable
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3001/api';
+const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
-// Comprehensive IDX stocks (fallback if backend unavailable)
-const FALLBACK_STOCKS = [
-    { symbol: 'BBCA.JK', name: 'Bank Central Asia', sector: 'Finance' },
-    { symbol: 'BBRI.JK', name: 'Bank Rakyat Indonesia', sector: 'Finance' },
-    { symbol: 'BMRI.JK', name: 'Bank Mandiri', sector: 'Finance' },
-    { symbol: 'BBNI.JK', name: 'Bank Negara Indonesia', sector: 'Finance' },
-    { symbol: 'BRIS.JK', name: 'Bank Syariah Indonesia', sector: 'Finance' },
-    { symbol: 'ARTO.JK', name: 'Bank Jago', sector: 'Finance' },
-    { symbol: 'BBTN.JK', name: 'Bank Tabungan Negara', sector: 'Finance' },
-    { symbol: 'BNGA.JK', name: 'Bank CIMB Niaga', sector: 'Finance' },
-    { symbol: 'BDMN.JK', name: 'Bank Danamon', sector: 'Finance' },
-    { symbol: 'MEGA.JK', name: 'Bank Mega', sector: 'Finance' },
-    { symbol: 'TLKM.JK', name: 'Telkom Indonesia', sector: 'Telekomunikasi' },
-    { symbol: 'EXCL.JK', name: 'XL Axiata', sector: 'Telekomunikasi' },
-    { symbol: 'ISAT.JK', name: 'Indosat Ooredoo', sector: 'Telekomunikasi' },
-    { symbol: 'TOWR.JK', name: 'Sarana Menara Nusantara', sector: 'Telekomunikasi' },
-    { symbol: 'TBIG.JK', name: 'Tower Bersama', sector: 'Telekomunikasi' },
-    { symbol: 'ASII.JK', name: 'Astra International', sector: 'Otomotif' },
-    { symbol: 'AUTO.JK', name: 'Astra Otoparts', sector: 'Otomotif' },
-    { symbol: 'UNVR.JK', name: 'Unilever Indonesia', sector: 'Consumer' },
-    { symbol: 'HMSP.JK', name: 'HM Sampoerna', sector: 'Consumer' },
-    { symbol: 'GGRM.JK', name: 'Gudang Garam', sector: 'Consumer' },
-    { symbol: 'ICBP.JK', name: 'Indofood CBP', sector: 'Consumer' },
-    { symbol: 'INDF.JK', name: 'Indofood Sukses Makmur', sector: 'Consumer' },
-    { symbol: 'MYOR.JK', name: 'Mayora Indah', sector: 'Consumer' },
-    { symbol: 'KLBF.JK', name: 'Kalbe Farma', sector: 'Farmasi' },
-    { symbol: 'SIDO.JK', name: 'Industri Jamu Sido Muncul', sector: 'Farmasi' },
-    { symbol: 'KAEF.JK', name: 'Kimia Farma', sector: 'Farmasi' },
-    { symbol: 'DVLA.JK', name: 'Darya-Varia Laboratoria', sector: 'Farmasi' },
-    { symbol: 'TSPC.JK', name: 'Tempo Scan Pacific', sector: 'Farmasi' },
-    { symbol: 'CPIN.JK', name: 'Charoen Pokphand', sector: 'Agrikultur' },
-    { symbol: 'JPFA.JK', name: 'Japfa Comfeed', sector: 'Agrikultur' },
-    { symbol: 'AALI.JK', name: 'Astra Agro Lestari', sector: 'Agrikultur' },
-    { symbol: 'ADRO.JK', name: 'Adaro Energy', sector: 'Mining' },
-    { symbol: 'PTBA.JK', name: 'Bukit Asam', sector: 'Mining' },
-    { symbol: 'ANTM.JK', name: 'Aneka Tambang', sector: 'Mining' },
-    { symbol: 'INCO.JK', name: 'Vale Indonesia', sector: 'Mining' },
-    { symbol: 'MDKA.JK', name: 'Merdeka Copper Gold', sector: 'Mining' },
-    { symbol: 'TINS.JK', name: 'Timah', sector: 'Mining' },
-    { symbol: 'ITMG.JK', name: 'Indo Tambangraya Megah', sector: 'Mining' },
-    { symbol: 'HRUM.JK', name: 'Harum Energy', sector: 'Mining' },
-    { symbol: 'PGAS.JK', name: 'Perusahaan Gas Negara', sector: 'Energy' },
-    { symbol: 'MEDC.JK', name: 'Medco Energi', sector: 'Energy' },
-    { symbol: 'AKRA.JK', name: 'AKR Corporindo', sector: 'Energy' },
-    { symbol: 'SMGR.JK', name: 'Semen Indonesia', sector: 'Infrastruktur' },
-    { symbol: 'WIKA.JK', name: 'Wijaya Karya', sector: 'Infrastruktur' },
-    { symbol: 'JSMR.JK', name: 'Jasa Marga', sector: 'Infrastruktur' },
-    { symbol: 'WSKT.JK', name: 'Waskita Karya', sector: 'Infrastruktur' },
-    { symbol: 'PTPP.JK', name: 'PP (Persero)', sector: 'Infrastruktur' },
-    { symbol: 'GOTO.JK', name: 'Goto Gojek Tokopedia', sector: 'Technology' },
-    { symbol: 'BUKA.JK', name: 'Bukalapak', sector: 'Technology' },
-    { symbol: 'EMTK.JK', name: 'Elang Mahkota Teknologi', sector: 'Technology' },
-    { symbol: 'BSDE.JK', name: 'Bumi Serpong Damai', sector: 'Property' },
-    { symbol: 'CTRA.JK', name: 'Ciputra Development', sector: 'Property' },
-    { symbol: 'SMRA.JK', name: 'Summarecon Agung', sector: 'Property' },
-    { symbol: 'PWON.JK', name: 'Pakuwon Jati', sector: 'Property' },
-    { symbol: 'ACES.JK', name: 'Ace Hardware Indonesia', sector: 'Retail' },
-    { symbol: 'MAPI.JK', name: 'Mitra Adiperkasa', sector: 'Retail' },
-    { symbol: 'ERAA.JK', name: 'Erajaya Swasembada', sector: 'Retail' },
-    { symbol: 'AMRT.JK', name: 'Sumber Alfaria Trijaya', sector: 'Retail' },
-    { symbol: 'LPPF.JK', name: 'Matahari Department Store', sector: 'Retail' },
-    { symbol: 'ASSA.JK', name: 'Adi Sarana Armada', sector: 'Transportation' },
-    { symbol: 'BIRD.JK', name: 'Blue Bird', sector: 'Transportation' },
-    { symbol: 'MTEL.JK', name: 'Dayamitra Telekomunikasi', sector: 'Telekomunikasi' },
-    { symbol: 'FREN.JK', name: 'Smartfren Telecom', sector: 'Telekomunikasi' },
-    { symbol: 'KAEF.JK', name: 'Kimia Farma', sector: 'Farmasi' },
-    { symbol: 'DVLA.JK', name: 'Darya-Varia Laboratoria', sector: 'Farmasi' },
-    { symbol: 'TSPC.JK', name: 'Tempo Scan Pacific', sector: 'Farmasi' },
-    { symbol: 'GIAA.JK', name: 'Garuda Indonesia', sector: 'Transportation' },
-    { symbol: 'SMDR.JK', name: 'Samudera Indonesia', sector: 'Transportation' },
-    { symbol: 'RAJA.JK', name: 'Rukun Raharja', sector: 'Energy' },
-    { symbol: 'ELSA.JK', name: 'Elnusa', sector: 'Energy' },
-    { symbol: 'HELI.JK', name: 'Helicopter Indonesia', sector: 'Transportation' },
-    { symbol: 'DSSA.JK', name: 'Dian Swastika Sentosa', sector: 'Mining' },
-    { symbol: 'MBAP.JK', name: 'Mitrabara Adiperdana', sector: 'Mining' },
-    { symbol: 'BUMI.JK', name: 'Bumi Resources', sector: 'Mining' },
+export async function fetchAuthStatus() {
+    const res = await fetch(`${API_BASE}/auth/status`, { credentials: 'same-origin' });
+    return res.json();
+}
+export async function setupAccount(username, password) {
+    const res = await fetch(`${API_BASE}/auth/setup`, { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username,password}) });
+    const data = await res.json(); if (!res.ok) throw new Error(data.detail || 'Setup akun gagal'); return data;
+}
+export async function loginAccount(username, password) {
+    const res = await fetch(`${API_BASE}/auth/login`, { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username,password}) });
+    const data = await res.json(); if (!res.ok) throw new Error(data.detail || 'Login gagal'); return data;
+}
+export async function logoutAccount() { await fetch(`${API_BASE}/auth/logout`, { method:'POST', credentials:'same-origin' }); }
+
+const FALLBACK_IDX = [
+    { symbol: 'BBCA.JK', code: 'BBCA', name: 'Bank Central Asia Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
+    { symbol: 'BBRI.JK', code: 'BBRI', name: 'Bank Rakyat Indonesia Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
+    { symbol: 'BMRI.JK', code: 'BMRI', name: 'Bank Mandiri (Persero) Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
+    { symbol: 'BBNI.JK', code: 'BBNI', name: 'Bank Negara Indonesia Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
+    { symbol: 'BRIS.JK', code: 'BRIS', name: 'Bank Syariah Indonesia Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
+    { symbol: 'TLKM.JK', code: 'TLKM', name: 'Telkom Indonesia (Persero) Tbk', sector: 'Telekomunikasi', market: 'idx', currency: 'IDR' },
+    { symbol: 'ASII.JK', code: 'ASII', name: 'Astra International Tbk', sector: 'Otomotif & Konglomerasi', market: 'idx', currency: 'IDR' },
+    { symbol: 'ADRO.JK', code: 'ADRO', name: 'Alamtri Resources Indonesia Tbk', sector: 'Energy', market: 'idx', currency: 'IDR' },
+    { symbol: 'AMMN.JK', code: 'AMMN', name: 'Amman Mineral Internasional Tbk', sector: 'Basic Materials & Mining', market: 'idx', currency: 'IDR' },
+    { symbol: 'ANTM.JK', code: 'ANTM', name: 'Aneka Tambang Tbk', sector: 'Basic Materials & Mining', market: 'idx', currency: 'IDR' },
+    { symbol: 'BREN.JK', code: 'BREN', name: 'Barito Renewables Energy Tbk', sector: 'Infrastruktur & Energi Baru', market: 'idx', currency: 'IDR' },
+    { symbol: 'ICBP.JK', code: 'ICBP', name: 'Indofood CBP Sukses Makmur Tbk', sector: 'Consumer Non-Cyclicals', market: 'idx', currency: 'IDR' },
+    { symbol: 'AMRT.JK', code: 'AMRT', name: 'Sumber Alfaria Trijaya Tbk', sector: 'Consumer Non-Cyclicals', market: 'idx', currency: 'IDR' },
+    { symbol: 'KLBF.JK', code: 'KLBF', name: 'Kalbe Farma Tbk', sector: 'Healthcare & Farmasi', market: 'idx', currency: 'IDR' },
+    { symbol: 'GOTO.JK', code: 'GOTO', name: 'GoTo Gojek Tokopedia Tbk', sector: 'Technology', market: 'idx', currency: 'IDR' },
 ];
 
-// Dynamic stock list (loaded from backend)
-export let IDX_STOCKS = [...FALLBACK_STOCKS];
+const FALLBACK_CRYPTO = [
+    { symbol: 'BTC-USD', code: 'BTC', name: 'Bitcoin', sector: 'Layer 1 / Store of Value', market: 'crypto', currency: 'USD' },
+    { symbol: 'ETH-USD', code: 'ETH', name: 'Ethereum', sector: 'Layer 1 / Smart Contract', market: 'crypto', currency: 'USD' },
+    { symbol: 'SOL-USD', code: 'SOL', name: 'Solana', sector: 'Layer 1 High-Speed', market: 'crypto', currency: 'USD' },
+    { symbol: 'BNB-USD', code: 'BNB', name: 'BNB', sector: 'Exchange & Layer 1', market: 'crypto', currency: 'USD' },
+    { symbol: 'XRP-USD', code: 'XRP', name: 'XRP', sector: 'Global Settlement', market: 'crypto', currency: 'USD' },
+    { symbol: 'DOGE-USD', code: 'DOGE', name: 'Dogecoin', sector: 'PoW / Liquid Momentum', market: 'crypto', currency: 'USD' },
+    { symbol: 'ADA-USD', code: 'ADA', name: 'Cardano', sector: 'Layer 1', market: 'crypto', currency: 'USD' },
+    { symbol: 'TRX-USD', code: 'TRX', name: 'TRON', sector: 'Stablecoin Settlement L1', market: 'crypto', currency: 'USD' },
+    { symbol: 'AVAX-USD', code: 'AVAX', name: 'Avalanche', sector: 'Layer 1 Subnets', market: 'crypto', currency: 'USD' },
+    { symbol: 'LINK-USD', code: 'LINK', name: 'Chainlink', sector: 'Oracle & RWA Infra', market: 'crypto', currency: 'USD' },
+    { symbol: 'SUI-USD', code: 'SUI', name: 'Sui', sector: 'Layer 1 High-Speed', market: 'crypto', currency: 'USD' },
+    { symbol: 'TON-USD', code: 'TON', name: 'Toncoin', sector: 'Layer 1 Ecosystem', market: 'crypto', currency: 'USD' },
+];
 
-// Computed sectors
+const FALLBACK_STABLES = [
+    { symbol: 'USDT-USD', code: 'USDT', name: 'Tether USDt', sector: 'Fiat-Backed USD (Tier 1)', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'USDC-USD', code: 'USDC', name: 'USD Coin (Circle)', sector: 'Fiat-Backed USD (Tier 1)', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'FDUSD-USD', code: 'FDUSD', name: 'First Digital USD', sector: 'Fiat-Backed USD (Asia)', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'DAI-USD', code: 'DAI', name: 'MakerDAO / Sky DAI', sector: 'Decentralized Stablecoin', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'USDE-USD', code: 'USDE', name: 'Ethena USDe', sector: 'Synthetic Yield Dollar', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'PYUSD-USD', code: 'PYUSD', name: 'PayPal USD', sector: 'Fintech Regulated USD', market: 'stablecoin', currency: 'USD', pegTarget: 1.0 },
+    { symbol: 'EURC-USD', code: 'EURC', name: 'Euro Coin / EUR Reference', sector: 'FX Stablecoin (EUR)', market: 'stablecoin', currency: 'USD', pegTarget: null },
+    { symbol: 'PAXG-USD', code: 'PAXG', name: 'Paxos Gold (Tokenized XAU)', sector: 'Commodity-Backed Safe Haven', market: 'stablecoin', currency: 'USD', pegTarget: null },
+];
+
+export let IDX_STOCKS = [...FALLBACK_IDX];
+export let CRYPTO_ASSETS = [...FALLBACK_CRYPTO];
+export let STABLECOIN_ASSETS = [...FALLBACK_STABLES];
+export let ALL_ASSETS = [...IDX_STOCKS, ...CRYPTO_ASSETS, ...STABLECOIN_ASSETS];
 export let SECTORS = [...new Set(IDX_STOCKS.map(s => s.sector))];
+export let LIVE_USD_IDR = 16250;
 
-// Track if backend is available
-let backendAvailable = null; // null = unknown, true/false after test
+let backendAvailable = null;
 
-// Cache
 const cache = new Map();
-const CACHE_TTL = 25_000; // 25 seconds
+const CACHE_TTL = 25_000;
 
-function getCached(key) {
+function getCached(key, ttl = CACHE_TTL) {
     const entry = cache.get(key);
-    if (entry && Date.now() - entry.ts < CACHE_TTL) return entry.data;
+    if (entry && Date.now() - entry.ts < ttl) return entry.data;
     return null;
 }
 function setCache(key, data) {
     cache.set(key, { data, ts: Date.now() });
 }
 
-/**
- * Check if backend proxy is running
- */
+export function clearClientCache() {
+    cache.clear();
+}
+
 async function checkBackend() {
     if (backendAvailable !== null) return backendAvailable;
     try {
-        const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(3000) });
-        backendAvailable = res.ok;
+        const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(4000) });
+        if (res.ok) {
+            const j = await res.json();
+            if (j.usdIdrRate) LIVE_USD_IDR = j.usdIdrRate;
+            backendAvailable = true;
+        } else {
+            backendAvailable = false;
+        }
     } catch {
         backendAvailable = false;
     }
-    console.log(`Backend proxy: ${backendAvailable ? '✅ Connected' : '❌ Not available (using demo data)'}`);
     return backendAvailable;
 }
 
-/**
- * Load full IDX stock list from backend
- */
-export async function loadIDXStocks() {
+export async function loadUniverses() {
     if (!(await checkBackend())) return;
-
     try {
-        const res = await fetch(`${API_BASE}/idx-stocks`);
+        const res = await fetch(`${API_BASE}/universes?market=all`);
         if (!res.ok) return;
         const data = await res.json();
-        if (data.stocks?.length > 0) {
-            // Merge with fallback names
-            const nameMap = new Map(FALLBACK_STOCKS.map(s => [s.symbol, s.name]));
-            IDX_STOCKS = data.stocks.map(s => ({
-                ...s,
-                name: nameMap.get(s.symbol) || s.name || s.symbol.replace('.JK', ''),
-            }));
+        if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
+        if (Array.isArray(data.assets) && data.assets.length > 0) {
+            ALL_ASSETS = data.assets;
+            IDX_STOCKS = data.assets.filter(a => a.market === 'idx');
+            CRYPTO_ASSETS = data.assets.filter(a => a.market === 'crypto');
+            STABLECOIN_ASSETS = data.assets.filter(a => a.market === 'stablecoin');
             SECTORS = [...new Set(IDX_STOCKS.map(s => s.sector))].sort();
-            console.log(`Loaded ${IDX_STOCKS.length} IDX stocks from backend`);
         }
     } catch (e) {
-        console.warn('Failed to load IDX stock list:', e);
+        console.warn('Universe load warning:', e);
     }
 }
 
+export async function loadIDXStocks() {
+    return loadUniverses();
+}
+
+export function getAssetsByMarket(market = 'idx') {
+    if (market === 'crypto') return CRYPTO_ASSETS;
+    if (market === 'stablecoin') return STABLECOIN_ASSETS;
+    if (market === 'all') return ALL_ASSETS;
+    return IDX_STOCKS;
+}
+
+export function getSectorsByMarket(market = 'idx') {
+    const list = getAssetsByMarket(market);
+    return [...new Set(list.map(a => a.sector))].sort();
+}
+
+export function getAssetMeta(symbol) {
+    if (!symbol) return { symbol: '', code: '', market: 'idx', currency: 'IDR', name: '' };
+    const found = ALL_ASSETS.find(a => a.symbol === symbol);
+    if (found) return found;
+    if (symbol.endsWith('-USD')) {
+        return {
+            symbol,
+            code: symbol.replace('-USD', ''),
+            name: symbol.replace('-USD', ''),
+            sector: 'Digital Asset',
+            market: 'crypto',
+            currency: 'USD',
+        };
+    }
+    return {
+        symbol,
+        code: symbol.replace('.JK', ''),
+        name: symbol.replace('.JK', ''),
+        sector: 'IDX Equity',
+        market: 'idx',
+        currency: 'IDR',
+    };
+}
+
+export function displaySymbolCode(symbol) {
+    if (!symbol) return '—';
+    return symbol.replace('.JK', '').replace('-USD', '');
+}
+
 /**
- * Search for stocks (via backend Yahoo Finance search)
+ * Search across IDX, Crypto, and Stablecoins
  */
-export async function searchStocks(query) {
+export async function searchStocks(query, market = 'all') {
     if (!query || query.length < 1) return [];
-
     const q = query.toUpperCase().trim();
+    const pool = market === 'all' ? ALL_ASSETS : getAssetsByMarket(market);
 
-    // Always search local list first
-    const localResults = IDX_STOCKS.filter(s =>
-        s.symbol.replace('.JK', '').includes(q) ||
+    const localResults = pool.filter(s =>
+        s.symbol.toUpperCase().includes(q) ||
+        (s.code && s.code.toUpperCase().includes(q)) ||
         s.name.toUpperCase().includes(q) ||
         s.sector.toUpperCase().includes(q)
-    ).slice(0, 10);
+    ).slice(0, 12);
 
-    // If backend available, also search Yahoo Finance for more results
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(query + ' .JK')}`);
+            const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
             if (res.ok) {
                 const data = await res.json();
-                const remoteResults = (data.quotes || []).map(q => ({
-                    symbol: q.symbol,
-                    name: q.name || q.symbol.replace('.JK', ''),
-                    sector: q.sector || 'Lainnya',
-                    fromSearch: true,
-                }));
-
-                // Merge: local first, then remote (deduplicated)
                 const seen = new Set(localResults.map(s => s.symbol));
                 const merged = [...localResults];
-                for (const r of remoteResults) {
+                for (const r of (data.quotes || [])) {
                     if (!seen.has(r.symbol)) {
                         seen.add(r.symbol);
                         merged.push(r);
                     }
                 }
-                return merged.slice(0, 15);
+                return merged.slice(0, 16);
             }
         } catch {
-            // Ignore search errors
+            // ignore
         }
     }
-
     return localResults;
 }
 
 /**
- * Fetch chart data — prefers backend proxy, falls back to demo
+ * Fetch OHLCV chart data
  */
 export async function fetchChartData(symbol, range = '6mo', interval = '1d') {
     const cacheKey = `chart_${symbol}_${range}_${interval}`;
     const cached = getCached(cacheKey);
     if (cached) return cached;
 
-    // Try backend proxy first
     if (await checkBackend()) {
         try {
             const res = await fetch(`${API_BASE}/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`);
@@ -220,39 +232,35 @@ export async function fetchChartData(symbol, range = '6mo', interval = '1d') {
                         low: quote.low?.[i] ?? 0,
                         close: quote.close?.[i] ?? 0,
                         volume: quote.volume?.[i] ?? 0,
+                        takerBuyVolume: quote.takerBuyVolume?.[i] ?? null,
                         adjClose: adjClose[i] ?? quote.close?.[i] ?? 0,
                     })).filter(d => d.open && d.high && d.low && d.close);
 
                     const meta = result.meta || {};
+                    if (meta.usdIdrRate) LIVE_USD_IDR = meta.usdIdrRate;
                     const output = {
-                        symbol,
-                        currency: meta.currency || 'IDR',
+                        symbol: meta.symbol || symbol,
+                        name: meta.name || symbol,
+                        sector: meta.sector || '',
+                        market: meta.market || getAssetMeta(symbol).market,
+                        currency: meta.currency || getAssetMeta(symbol).currency,
                         exchangeName: meta.exchangeName || 'JKT',
                         regularMarketPrice: meta.regularMarketPrice || 0,
-                        previousClose: meta.previousClose || meta.chartPreviousClose || 0,
+                        previousClose: meta.previousClose || 0,
                         data,
                         isDemo: false,
                     };
-
                     setCache(cacheKey, output);
                     return output;
                 }
             }
         } catch (err) {
-            console.warn(`Backend chart fetch failed for ${symbol}:`, err.message);
+            console.warn(`Chart fetch failed for ${symbol}:`, err.message);
         }
     }
-
-    // Fallback to demo data
-    console.info(`Using demo data for ${symbol}`);
-    const demoData = generateDemoData(symbol, range);
-    setCache(cacheKey, demoData);
-    return demoData;
+    return null;
 }
 
-/**
- * Fetch quote data — prefers backend proxy
- */
 export async function fetchQuote(symbol) {
     const cacheKey = `quote_${symbol}`;
     const cached = getCached(cacheKey);
@@ -263,23 +271,25 @@ export async function fetchQuote(symbol) {
             const res = await fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(symbol)}`);
             if (res.ok) {
                 const json = await res.json();
+                if (json.usdIdrRate) LIVE_USD_IDR = json.usdIdrRate;
                 const q = json.quoteResponse?.result?.[0];
                 if (q) {
                     const output = {
                         symbol: q.symbol,
                         name: q.shortName || q.longName || symbol,
+                        market: q.market || getAssetMeta(symbol).market,
+                        sector: q.sector || '',
+                        currency: q.currency || getAssetMeta(symbol).currency,
                         price: q.regularMarketPrice || 0,
+                        priceIdr: q.priceIdr || 0,
                         change: q.regularMarketChange || 0,
                         changePercent: q.regularMarketChangePercent || 0,
                         volume: q.regularMarketVolume || 0,
-                        avgVolume: q.averageDailyVolume3Month || 0,
-                        marketCap: q.marketCap || 0,
                         high: q.regularMarketDayHigh || 0,
                         low: q.regularMarketDayLow || 0,
                         open: q.regularMarketOpen || 0,
                         previousClose: q.regularMarketPreviousClose || 0,
-                        fiftyTwoWeekHigh: q.fiftyTwoWeekHigh || 0,
-                        fiftyTwoWeekLow: q.fiftyTwoWeekLow || 0,
+                        pegDeviationBps: q.pegDeviationBps ?? null,
                         isDemo: false,
                     };
                     setCache(cacheKey, output);
@@ -290,53 +300,49 @@ export async function fetchQuote(symbol) {
             console.warn(`Quote fetch failed for ${symbol}:`, err.message);
         }
     }
-
     return null;
 }
 
-/**
- * Batch fetch multiple quotes — prefers backend proxy
- */
 export async function fetchMultipleQuotes(symbols) {
+    if (!symbols || symbols.length === 0) return [];
     const cacheKey = `multi_${symbols.join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return cached;
 
     if (await checkBackend()) {
         try {
-            // Batch in groups of 10 — fetch ALL batches in PARALLEL
             const batches = [];
-            for (let i = 0; i < symbols.length; i += 10) {
-                batches.push(symbols.slice(i, i + 10));
+            for (let i = 0; i < symbols.length; i += 20) {
+                batches.push(symbols.slice(i, i + 20));
             }
-
             const batchResults = await Promise.allSettled(
                 batches.map(batch =>
                     fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(batch.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                 )
             );
-
             const allQuotes = [];
             for (const result of batchResults) {
                 if (result.status !== 'fulfilled' || !result.value) continue;
+                if (result.value.usdIdrRate) LIVE_USD_IDR = result.value.usdIdrRate;
                 const results = result.value.quoteResponse?.result || [];
                 allQuotes.push(...results.map(q => ({
                     symbol: q.symbol,
                     name: q.shortName || q.longName || q.symbol,
+                    market: q.market || getAssetMeta(q.symbol).market,
+                    currency: q.currency || getAssetMeta(q.symbol).currency,
                     price: q.regularMarketPrice || 0,
+                    priceIdr: q.priceIdr || 0,
                     change: q.regularMarketChange || 0,
                     changePercent: q.regularMarketChangePercent || 0,
                     volume: q.regularMarketVolume || 0,
-                    avgVolume: q.averageDailyVolume3Month || 0,
-                    marketCap: q.marketCap || 0,
                     high: q.regularMarketDayHigh || 0,
                     low: q.regularMarketDayLow || 0,
                     open: q.regularMarketOpen || 0,
                     previousClose: q.regularMarketPreviousClose || 0,
+                    pegDeviationBps: q.pegDeviationBps ?? null,
                 })));
             }
-
             if (allQuotes.length > 0) {
                 setCache(cacheKey, allQuotes);
                 return allQuotes;
@@ -345,137 +351,12 @@ export async function fetchMultipleQuotes(symbols) {
             console.warn('Multi-quote fetch failed:', err.message);
         }
     }
-
-    // Fallback: generate from chart data
-    const demoQuotes = [];
-    for (const sym of symbols) {
-        const chart = await fetchChartData(sym, '1mo');
-        if (chart && chart.data.length > 1) {
-            const last = chart.data[chart.data.length - 1];
-            const prev = chart.data[chart.data.length - 2];
-            const change = last.close - prev.close;
-            const changePct = (change / prev.close) * 100;
-            demoQuotes.push({
-                symbol: sym,
-                name: IDX_STOCKS.find(s => s.symbol === sym)?.name || sym,
-                price: last.close,
-                change,
-                changePercent: changePct,
-                volume: last.volume,
-                avgVolume: chart.data.slice(-20).reduce((s, d) => s + d.volume, 0) / 20,
-                marketCap: 0,
-                high: last.high,
-                low: last.low,
-                open: last.open,
-                previousClose: prev.close,
-            });
-        }
-    }
-    setCache(cacheKey, demoQuotes);
-    return demoQuotes;
+    return [];
 }
 
-/**
- * Generate realistic demo data (only used when backend is unavailable)
- */
-function generateDemoData(symbol, range = '6mo') {
-    const seedPrices = {
-        'BBCA.JK': 9800, 'BBRI.JK': 5600, 'BMRI.JK': 6500, 'BBNI.JK': 5100,
-        'TLKM.JK': 3800, 'ASII.JK': 5200, 'UNVR.JK': 3400, 'HMSP.JK': 790,
-        'GGRM.JK': 25000, 'ICBP.JK': 10600, 'INDF.JK': 6700, 'KLBF.JK': 1600,
-        'CPIN.JK': 5000, 'ADRO.JK': 2700, 'PTBA.JK': 2800, 'ANTM.JK': 1500,
-        'INCO.JK': 3900, 'PGAS.JK': 1700, 'SMGR.JK': 4100, 'WIKA.JK': 390,
-        'JSMR.JK': 4300, 'EXCL.JK': 2400, 'ISAT.JK': 7800, 'MDKA.JK': 2300,
-        'ACES.JK': 820, 'MAPI.JK': 1700, 'ERAA.JK': 540, 'BRIS.JK': 2700,
-        'ARTO.JK': 2600, 'GOTO.JK': 84,
-    };
-
-    const basePrice = seedPrices[symbol] || 1000;
-    const rangeDays = { '1mo': 22, '3mo': 66, '6mo': 132, '1y': 252, '2y': 504, '5y': 1260 };
-    const days = rangeDays[range] || 132;
-
-    const data = [];
-    let price = basePrice * (0.85 + Math.random() * 0.15);
-    const now = new Date();
-
-    let seed = 0;
-    for (let c of symbol) seed += c.charCodeAt(0);
-    const seededRandom = () => {
-        seed = (seed * 16807 + 7) % 2147483647;
-        return (seed & 0x7fffffff) / 0x7fffffff;
-    };
-
-    const trendPhaseLen = Math.floor(days / 4);
-    const trends = Array.from({ length: 5 }, () => (seededRandom() - 0.45) * 0.003);
-
-    for (let i = days; i >= 0; i--) {
-        const date = new Date(now);
-        date.setDate(date.getDate() - i);
-        const dow = date.getDay();
-        if (dow === 0 || dow === 6) continue;
-
-        const trendIdx = Math.min(Math.floor((days - i) / trendPhaseLen), trends.length - 1);
-        const trend = trends[trendIdx];
-        const volatility = basePrice * (0.015 + seededRandom() * 0.02);
-        const change = trend * price + (seededRandom() - 0.5) * volatility;
-        price = Math.max(price * 0.7, price + change);
-
-        const dayVol = volatility / price;
-        const open = price * (1 + (seededRandom() - 0.5) * dayVol * 0.5);
-        const high = Math.max(open, price) * (1 + seededRandom() * dayVol * 0.6);
-        const low = Math.min(open, price) * (1 - seededRandom() * dayVol * 0.6);
-        const close = price;
-
-        const baseVol = basePrice > 5000 ? 8_000_000 : basePrice > 1000 ? 20_000_000 : 100_000_000;
-        const volMult = seededRandom() < 0.1 ? (2 + seededRandom() * 3) : (0.5 + seededRandom());
-        const volume = Math.round(baseVol * volMult);
-
-        const lot = basePrice >= 5000 ? 25 : basePrice >= 500 ? 5 : 1;
-        const roundTo = (v) => Math.round(v / lot) * lot;
-
-        data.push({
-            time: Math.floor(date.getTime() / 1000),
-            date: date.toISOString().split('T')[0],
-            open: roundTo(open),
-            high: roundTo(high),
-            low: roundTo(low),
-            close: roundTo(close),
-            volume,
-            adjClose: roundTo(close),
-        });
-    }
-
-    const lastClose = data.length > 0 ? data[data.length - 1].close : basePrice;
-    const prevClose = data.length > 1 ? data[data.length - 2].close : lastClose;
-
-    return {
-        symbol,
-        currency: 'IDR',
-        exchangeName: 'JKT',
-        regularMarketPrice: lastClose,
-        previousClose: prevClose,
-        data,
-        isDemo: true,
-    };
-}
-
-/**
- * Format IDR currency
- */
-export function formatIDR(value) {
-    if (value >= 1e12) return `Rp${(value / 1e12).toFixed(1)}T`;
-    if (value >= 1e9) return `Rp${(value / 1e9).toFixed(1)}M`;
-    if (value >= 1e6) return `Rp${(value / 1e6).toFixed(1)}Jt`;
-    return `Rp${Math.round(value).toLocaleString('id-ID')}`;
-}
-
-/**
- * Fetch full Python-computed analysis from backend
- * Returns indicators, techSummary, candlePatterns, prediction, volumeProfile, entryPoint
- */
 export async function fetchAnalysis(symbol, period = '6mo') {
-    const cacheKey = `analysis_${symbol}_${period}`;
-    const cached = getCached(cacheKey);
+    const cacheKey = `analysis_v4_${symbol}_${period}`;
+    const cached = getCached(cacheKey, 35_000);
     if (cached) return cached;
 
     if (await checkBackend()) {
@@ -483,6 +364,7 @@ export async function fetchAnalysis(symbol, period = '6mo') {
             const res = await fetch(`${API_BASE}/analyze/${encodeURIComponent(symbol)}?period=${period}`);
             if (res.ok) {
                 const data = await res.json();
+                if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
                 setCache(cacheKey, data);
                 return data;
             }
@@ -493,12 +375,226 @@ export async function fetchAnalysis(symbol, period = '6mo') {
     return null;
 }
 
-/**
- * Format volume
- */
+export async function fetchServerScreener(market = 'idx', sector = '', limit = 45) {
+    const cacheKey = `screener_v4_${market}_${sector}_${limit}`;
+    const cached = getCached(cacheKey, 45_000);
+    if (cached) return cached;
+
+    if (await checkBackend()) {
+        try {
+            const url = `${API_BASE}/screener?market=${encodeURIComponent(market)}&sector=${encodeURIComponent(sector)}&limit=${limit}`;
+            const res = await fetch(url);
+            if (res.ok) {
+                const data = await res.json();
+                if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
+                setCache(cacheKey, data);
+                return data;
+            }
+        } catch (err) {
+            console.warn('Server screener failed:', err.message);
+        }
+    }
+    return null;
+}
+
+export async function fetchStablecoinOverview() {
+    const cached = getCached('stablecoins_overview', 60_000);
+    if (cached) return cached;
+    if (await checkBackend()) {
+        try {
+            const res = await fetch(`${API_BASE}/stablecoins/overview`);
+            if (res.ok) {
+                const data = await res.json();
+                setCache('stablecoins_overview', data);
+                return data;
+            }
+        } catch (err) {
+            console.warn('Stablecoin overview failed:', err.message);
+        }
+    }
+    return null;
+}
+
+export async function fetchMacroOverview() {
+    const cached = getCached('macro_overview', 60_000);
+    if (cached) return cached;
+    if (await checkBackend()) {
+        try {
+            const res = await fetch(`${API_BASE}/macro/overview`);
+            if (res.ok) {
+                const data = await res.json();
+                setCache('macro_overview', data);
+                return data;
+            }
+        } catch (err) {
+            console.warn('Macro overview failed:', err.message);
+        }
+    }
+    return null;
+}
+
+export async function fetchMarketNews(category = 'all', symbol = '') {
+    const cacheKey = `news_${category}_${symbol}`;
+    const cached = getCached(cacheKey, 60_000);
+    if (cached) return cached;
+    if (await checkBackend()) {
+        try {
+            const q = symbol ? `&symbol=${encodeURIComponent(symbol)}` : '';
+            const res = await fetch(`${API_BASE}/news?category=${encodeURIComponent(category)}${q}`);
+            if (res.ok) {
+                const data = await res.json();
+                setCache(cacheKey, data);
+                return data;
+            }
+        } catch (err) {
+            console.warn('News fetch failed:', err.message);
+        }
+    }
+    return null;
+}
+
+export async function fetchMethodology() {
+    const cached = getCached('methodology_catalog', 300_000);
+    if (cached) return cached;
+    if (await checkBackend()) {
+        try {
+            const res = await fetch(`${API_BASE}/methodology`);
+            if (res.ok) {
+                const data = await res.json();
+                setCache('methodology_catalog', data);
+                return data;
+            }
+        } catch {
+            // ignore
+        }
+    }
+    return null;
+}
+
+export async function fetchPaperPortfolios() {
+    const res = await fetch(`${API_BASE}/paper/portfolios`);
+    if (!res.ok) throw new Error('Gagal memuat portfolio paper');
+    return res.json();
+}
+
+export async function fetchPaperPortfolio(id) {
+    const res = await fetch(`${API_BASE}/paper/portfolios/${id}`);
+    if (!res.ok) throw new Error('Gagal memuat detail portfolio');
+    return res.json();
+}
+
+export async function fetchPaperTrades(id) {
+    const res = await fetch(`${API_BASE}/paper/portfolios/${id}/trades`, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('Gagal memuat riwayat transaksi');
+    return res.json();
+}
+
+export async function fetchPaperOrders(id) {
+    const res = await fetch(`${API_BASE}/paper/portfolios/${id}/orders`, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('Gagal memuat pending orders');
+    return res.json();
+}
+
+export async function cancelPaperOrder(portfolioId, orderId) {
+    const res = await fetch(`${API_BASE}/paper/portfolios/${portfolioId}/orders/${orderId}`, { method: 'DELETE', credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Gagal membatalkan order');
+    return data;
+}
+
+export async function createPaperPortfolio(name, initialCash, market = 'idx') {
+    const res = await fetch(`${API_BASE}/paper/portfolios`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, initialCash, market }),
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || 'Gagal membuat portfolio');
+    return res.json();
+}
+
+export async function submitPaperOrder(portfolioId, order) {
+    const res = await fetch(`${API_BASE}/paper/portfolios/${portfolioId}/orders`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(order),
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || 'Order virtual ditolak');
+    return res.json();
+}
+
+export async function fetchResearchDesk(symbol, period = '6mo') {
+    const res = await fetch(`${API_BASE}/research/${encodeURIComponent(symbol)}?period=${period}`);
+    if (!res.ok) throw new Error((await res.json()).detail || 'Research desk gagal');
+    return res.json();
+}
+
+// ── Precision Asset-Class-Aware Formatters ───────────────────
+
+export function formatIDR(value) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+    const v = Number(value);
+    if (Math.abs(v) >= 1e12) return `Rp${(v / 1e12).toFixed(2)}T`;
+    if (Math.abs(v) >= 1e9) return `Rp${(v / 1e9).toFixed(2)}M`;
+    if (Math.abs(v) >= 1e7) return `Rp${(v / 1e6).toFixed(1)}Jt`;
+    return `Rp${Math.round(v).toLocaleString('id-ID')}`;
+}
+
+export function formatAssetPrice(value, currency = 'IDR', market = 'idx') {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+    const v = Number(value);
+    if (currency === 'IDR' || market === 'idx') {
+        return `Rp${Math.round(v).toLocaleString('id-ID')}`;
+    }
+    if (market === 'stablecoin' && v < 10) {
+        return `$${v.toFixed(5)}`;
+    }
+    if (v >= 1000) {
+        return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    if (v >= 10) {
+        return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}`;
+    }
+    if (v >= 0.5) {
+        return `$${v.toFixed(4)}`;
+    }
+    return `$${v.toFixed(6)}`;
+}
+
+export function formatAssetDelta(change, currency = 'IDR', market = 'idx') {
+    if (change === null || change === undefined || !Number.isFinite(Number(change))) return '0';
+    const v = Math.abs(Number(change));
+    if (currency === 'IDR' || market === 'idx') {
+        return `Rp${Math.round(v).toLocaleString('id-ID')}`;
+    }
+    if (market === 'stablecoin' && v < 1) {
+        return `$${v.toFixed(5)}`;
+    }
+    if (v >= 100) return `$${v.toFixed(2)}`;
+    if (v >= 1) return `$${v.toFixed(3)}`;
+    return `$${v.toFixed(5)}`;
+}
+
+export function formatMoneyCompact(value, currency = 'USD', signed = false) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+    const v = Number(value);
+    const abs = Math.abs(v);
+    const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : (v < 0 ? '-' : '');
+    if (currency === 'IDR') {
+        if (abs >= 1e12) return `${sign}Rp${(abs / 1e12).toFixed(2)}T`;
+        if (abs >= 1e9) return `${sign}Rp${(abs / 1e9).toFixed(2)}M`;
+        if (abs >= 1e6) return `${sign}Rp${(abs / 1e6).toFixed(1)}Jt`;
+        return `${sign}Rp${Math.round(abs).toLocaleString('id-ID')}`;
+    }
+    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}$${abs.toFixed(2)}`;
+}
+
 export function formatVolume(vol) {
-    if (vol >= 1e9) return `${(vol / 1e9).toFixed(2)}B`;
-    if (vol >= 1e6) return `${(vol / 1e6).toFixed(2)}M`;
-    if (vol >= 1e3) return `${(vol / 1e3).toFixed(1)}K`;
-    return vol.toString();
+    if (vol === null || vol === undefined || !Number.isFinite(Number(vol))) return '—';
+    const v = Number(vol);
+    if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+    return Math.round(v).toString();
 }

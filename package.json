@@ -9,9 +9,11 @@
     "server:node": "node server.js",
     "start": ".venv/bin/python server.py & vite",
     "build": "vite build",
+    "test:browser": "node tests/browser_smoke.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {
+    "playwright": "^1.65.1",
     "vite": "^7.3.1"
   },
   "dependencies": {
