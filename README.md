@@ -4,7 +4,46 @@
 
 ![Python](https://img.shields.io/badge/Backend-Python%20FastAPI-009688?style=flat-square&logo=fastapi)
 ![Vite](https://img.shields.io/badge/Frontend-Vite-646CFF?style=flat-square&logo=vite)
+![Rust](https://img.shields.io/badge/Android-Tauri%20v2%20(Rust)-DEA584?style=flat-square&logo=rust)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
+
+> 📱 **Android APK**: unduh di [GitHub Releases](../../releases) (build arm64-v8a, sideload tanpa Play Store).
+
+---
+
+## 📱 Android (Tauri v2 + Rust)
+
+NexusQuant bisa dipasang sebagai aplikasi Android lewat **Tauri v2** — shell native berbasis **Rust** yang membungkus frontend Vite di WebView, sementara engine kuantitatif tetap berjalan di backend **Python FastAPI**.
+
+| Bagian | Teknologi | Peran |
+|--------|-----------|-------|
+| Shell Android | **Rust** + Tauri v2 | APK native, penyimpanan token aman (`app_data_dir/auth.token`), back button, WebView |
+| UI | Vite + Vanilla JS + Lightweight Charts | Sama persis dengan versi web, sudah responsif mobile |
+| Backend | Python FastAPI + yfinance/pandas/ta | Screener, analisis, paper trading, auth |
+| PWA | `manifest.webmanifest` + `sw.js` | Alternatif install dari Chrome tanpa APK |
+
+**Cara kerja auth:** web tetap memakai cookie `HttpOnly`; aplikasi Android memakai **Bearer token** (`Authorization: Bearer <token>`) yang disimpan lewat command Rust. Login dari APK mengembalikan token sesi, dan `Server API` bisa diubah di halaman login bila alamat server berubah.
+
+### Build APK lokal
+
+Prasyarat: Node.js ≥ 18, Python ≥ 3.9, Rust (stable), JDK 17, Android SDK (`platforms;android-37.0`, `build-tools;37.0.0`), NDK `27.0.12077973`.
+
+```bash
+# 1. Build APK release (arm64-v8a) — script Python membungkus proses Tauri/Rust
+python3 scripts/build_android.py
+
+# 2. Build debug APK
+python3 scripts/build_android.py --debug
+
+# 3. Sekaligus publish web build ke nginx /var/www/nexusquant
+python3 scripts/build_android.py --sync-web
+```
+
+APK hasil build ada di `src-tauri/gen/android/app/build/outputs/apk/` dan disalin ke `build/android/`. Signing release memakai `src-tauri/gen/android/key.properties` (tidak ikut git); buat keystore dengan `keytool` atau gunakan workflow GitHub Actions `.github/workflows/android.yml` (atur secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`).
+
+### Install PWA (tanpa APK)
+
+Buka situs di Chrome Android → menu ⋮ → **Install app / Add to Home screen**. Service worker meng-cache app shell, data tetap live dari API.
 
 ---
 

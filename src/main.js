@@ -49,6 +49,9 @@ import {
   setupAccount,
   loginAccount,
   logoutAccount,
+  isTauriRuntime,
+  getApiBaseUrl,
+  setApiBaseUrl,
 } from './api.js';
 import { calculateAllIndicators, getTechnicalSummary } from './indicators.js';
 import { getBandarmologySummary } from './bandarmology.js';
@@ -140,7 +143,7 @@ function fmtPrice(val) {
 async function init() {
   const auth = await fetchAuthStatus();
   if (!auth.authenticated) {
-    renderAuthGate(auth.setupRequired);
+    renderAuthGate(auth);
     return;
   }
   renderLayout();
@@ -190,17 +193,36 @@ async function init() {
   }, 180_000);
 }
 
-function renderAuthGate(setup) {
+function renderAuthGate(auth) {
+  const setup = Boolean(auth?.setupRequired);
+  const tauri = isTauriRuntime();
+  const serverValue = String(getApiBaseUrl()).replace(/"/g, '&quot;');
+  const serverField = tauri
+    ? `<label>Server API<input id="auth-server" type="url" value="${serverValue}" placeholder="https://domain-kamu/api" autocapitalize="off" autocomplete="off" spellcheck="false"></label>`
+    : '';
+  const statusNote = auth?.error
+    ? `<div class="auth-error">${String(auth.error).replace(/</g, '&lt;')}${tauri ? ' — periksa Server API.' : ''}</div>`
+    : '';
   document.querySelector('#app').innerHTML = `<main class="auth-shell"><section class="auth-card">
     <div class="header-logo auth-logo">NQ</div><div class="auth-kicker">PRIVATE MARKET WORKSPACE</div>
     <h1>${setup ? 'Buat akun pribadi' : 'Selamat datang kembali'}</h1>
     <p>${setup ? 'Akun lokal mengunci dashboard dan wallet virtual Anda.' : 'Login untuk membuka workspace riset pribadi.'}</p>
-    <form id="auth-form"><label>Username<input id="auth-user" autocomplete="username" required minlength="3"></label><label>Password<input id="auth-pass" type="password" autocomplete="current-password" required minlength="10"></label><button class="btn btn-primary" type="submit">${setup ? 'Buat akun & masuk' : 'Masuk ke dashboard'}</button><div id="auth-error" class="auth-error"></div></form>
-    <small>Password disimpan sebagai hash scrypt di SQLite lokal. Jangan bagikan link tunnel publik tanpa menambahkan HTTPS/auth proxy.</small>
+    ${statusNote}
+    <form id="auth-form"><label>Username<input id="auth-user" autocomplete="username" required minlength="3"></label><label>Password<input id="auth-pass" type="password" autocomplete="current-password" required minlength="10"></label>${serverField}<button class="btn btn-primary" type="submit">${setup ? 'Buat akun & masuk' : 'Masuk ke dashboard'}</button><div id="auth-error" class="auth-error"></div></form>
+    <small>${tauri ? 'Aplikasi Android terhubung ke backend Python FastAPI. Ubah Server API bila alamat server berubah.' : 'Password disimpan sebagai hash scrypt di SQLite lokal. Jangan bagikan link tunnel publik tanpa menambahkan HTTPS/auth proxy.'}</small>
   </section></main>`;
   document.getElementById('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault(); const error = document.getElementById('auth-error');
-    try { const u=document.getElementById('auth-user').value, p=document.getElementById('auth-pass').value; setup ? await setupAccount(u,p) : await loginAccount(u,p); location.reload(); }
+    try {
+      if (tauri) {
+        const serverInput = document.getElementById('auth-server');
+        const base = setApiBaseUrl(serverInput.value);
+        serverInput.value = base;
+      }
+      const u=document.getElementById('auth-user').value, p=document.getElementById('auth-pass').value;
+      setup ? await setupAccount(u,p) : await loginAccount(u,p);
+      location.reload();
+    }
     catch (err) { error.textContent = err.message; }
   });
 }
@@ -2096,6 +2118,12 @@ function getColorClass(value, low, high) {
   if (value <= low) return 'positive';
   if (value >= high) return 'negative';
   return '';
+}
+
+if ('serviceWorker' in navigator && import.meta.env.PROD && !isTauriRuntime()) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(err => console.warn('Service worker registration failed:', err.message));
+  });
 }
 
 init();

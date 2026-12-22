@@ -84,11 +84,11 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").split(",")
+ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "*").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -121,10 +121,24 @@ class AuthPayload(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+def request_token(request: Request) -> str | None:
+    """Read the session token from an Authorization header or the web cookie."""
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            return token
+    return request.cookies.get("nq_session")
+
+
+def request_user(request: Request) -> dict | None:
+    return session_user(request_token(request))
+
+
 def require_user(request: Request):
     if setup_required():
         raise HTTPException(428, "Akun belum dibuat. Silakan setup akun terlebih dahulu.")
-    user = session_user(request.cookies.get("nq_session"))
+    user = request_user(request)
     if not user:
         raise HTTPException(401, "Login diperlukan")
     return user
@@ -133,10 +147,12 @@ def require_user(request: Request):
 @app.middleware("http")
 async def private_api_gate(request: Request, call_next):
     path = request.url.path
+    if request.method == "OPTIONS":
+        return await call_next(request)
     if path.startswith("/api/") and not path.startswith("/api/auth/") and path != "/api/health":
         if setup_required():
             return JSONResponse({"detail": "Akun belum dibuat"}, status_code=428)
-        if not session_user(request.cookies.get("nq_session")):
+        if not request_user(request):
             return JSONResponse({"detail": "Login diperlukan"}, status_code=401)
     return await call_next(request)
 
@@ -459,13 +475,13 @@ def health(request: Request):
         "methodologies": len(METHODOLOGY_CATALOG),
         "time": datetime.now(timezone.utc).isoformat(),
         "authSetupRequired": setup_required(),
-        "authenticated": session_user(request.cookies.get("nq_session")) is not None,
+        "authenticated": request_user(request) is not None,
     }
 
 
 @app.get("/api/auth/status")
 def auth_status(request: Request):
-    user = session_user(request.cookies.get("nq_session"))
+    user = request_user(request)
     return {"setupRequired": setup_required(), "authenticated": user is not None, "user": {"username": user["username"]} if user else None}
 
 
@@ -475,7 +491,7 @@ def auth_setup(payload: AuthPayload, response: Response):
         create_user(payload.username, payload.password)
         token = authenticate(payload.username, payload.password)
         response.set_cookie("nq_session", token, max_age=14*86400, httponly=True, samesite="strict", secure=os.getenv("NQ_HTTPS") == "1")
-        return {"authenticated": True, "username": payload.username}
+        return {"authenticated": True, "username": payload.username, "token": token}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -485,14 +501,14 @@ def auth_login(payload: AuthPayload, response: Response):
     try:
         token = authenticate(payload.username, payload.password)
         response.set_cookie("nq_session", token, max_age=14*86400, httponly=True, samesite="strict", secure=os.getenv("NQ_HTTPS") == "1")
-        return {"authenticated": True, "username": payload.username}
+        return {"authenticated": True, "username": payload.username, "token": token}
     except ValueError as exc:
         raise HTTPException(401, str(exc))
 
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request, response: Response):
-    revoke_session(request.cookies.get("nq_session"))
+    revoke_session(request_token(request))
     response.delete_cookie("nq_session")
     return {"authenticated": False}
 

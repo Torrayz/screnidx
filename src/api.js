@@ -2,21 +2,126 @@
 //  api.js — Multi-Market Data Client (IDX • Crypto • Stablecoins • Macro)
 // ============================================================
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api';
+const ANDROID_DEFAULT_API_BASE = 'https://nato-wayne-early-filme.trycloudflare.com/api';
+const DEFAULT_API_BASE = (
+    import.meta.env.VITE_API_BASE
+    || (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ ? ANDROID_DEFAULT_API_BASE : '/api')
+).replace(/\/+$/, '');
+const API_BASE_KEY = 'nq_api_base';
+const TOKEN_KEY = 'nq_token';
+let memoryToken = null;
+let tokenLoaded = false;
+
+export function isTauriRuntime() {
+    return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export function getApiBaseUrl() {
+    try {
+        const saved = localStorage.getItem(API_BASE_KEY);
+        if (saved) return saved.replace(/\/+$/, '');
+    } catch { /* ignore storage errors */ }
+    return DEFAULT_API_BASE;
+}
+
+export function setApiBaseUrl(url) {
+    const clean = String(url || '').trim().replace(/\/+$/, '');
+    try {
+        if (clean && clean !== DEFAULT_API_BASE) localStorage.setItem(API_BASE_KEY, clean);
+        else localStorage.removeItem(API_BASE_KEY);
+    } catch { /* ignore storage errors */ }
+    backendAvailable = null;
+    cache.clear();
+    return getApiBaseUrl();
+}
+
+async function tauriInvoke(cmd, args) {
+    if (!isTauriRuntime()) return null;
+    try {
+        const mod = await import('@tauri-apps/api/core');
+        return await mod.invoke(cmd, args);
+    } catch (err) {
+        console.warn(`Tauri command ${cmd} failed:`, err);
+        return null;
+    }
+}
+
+export async function getAuthToken() {
+    if (tokenLoaded) return memoryToken;
+    let token = null;
+    if (isTauriRuntime()) token = await tauriInvoke('load_token');
+    if (!token) {
+        try { token = localStorage.getItem(TOKEN_KEY); } catch { /* ignore */ }
+    }
+    memoryToken = token || null;
+    tokenLoaded = true;
+    return memoryToken;
+}
+
+export async function setAuthToken(token) {
+    memoryToken = token || null;
+    tokenLoaded = true;
+    try {
+        if (token) localStorage.setItem(TOKEN_KEY, token);
+        else localStorage.removeItem(TOKEN_KEY);
+    } catch { /* ignore */ }
+    if (isTauriRuntime()) {
+        if (token) await tauriInvoke('save_token', { token });
+        else await tauriInvoke('clear_token');
+    }
+}
+
+async function apiFetch(path, options = {}) {
+    const base = getApiBaseUrl();
+    const url = /^https?:\/\//i.test(path) ? path : `${base}${path}`;
+    const headers = new Headers(options.headers || {});
+    const token = await getAuthToken();
+    if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+    return fetch(url, { credentials: 'same-origin', ...options, headers });
+}
 
 export async function fetchAuthStatus() {
-    const res = await fetch(`${API_BASE}/auth/status`, { credentials: 'same-origin' });
-    return res.json();
+    try {
+        const res = await apiFetch('/auth/status');
+        if (!res.ok) return { setupRequired: false, authenticated: false, error: `HTTP ${res.status}` };
+        return await res.json();
+    } catch (err) {
+        return { setupRequired: false, authenticated: false, error: err.message || 'Server API tidak dapat dihubungi' };
+    }
 }
+
+async function persistAuthResponse(res, fallbackMessage) {
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || fallbackMessage);
+    if (data.token) await setAuthToken(data.token);
+    return data;
+}
+
 export async function setupAccount(username, password) {
-    const res = await fetch(`${API_BASE}/auth/setup`, { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username,password}) });
-    const data = await res.json(); if (!res.ok) throw new Error(data.detail || 'Setup akun gagal'); return data;
+    const res = await apiFetch('/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+    });
+    return persistAuthResponse(res, 'Setup akun gagal');
 }
+
 export async function loginAccount(username, password) {
-    const res = await fetch(`${API_BASE}/auth/login`, { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username,password}) });
-    const data = await res.json(); if (!res.ok) throw new Error(data.detail || 'Login gagal'); return data;
+    const res = await apiFetch('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+    });
+    return persistAuthResponse(res, 'Login gagal');
 }
-export async function logoutAccount() { await fetch(`${API_BASE}/auth/logout`, { method:'POST', credentials:'same-origin' }); }
+
+export async function logoutAccount() {
+    try {
+        await apiFetch('/auth/logout', { method: 'POST' });
+    } finally {
+        await setAuthToken(null);
+    }
+}
 
 const FALLBACK_IDX = [
     { symbol: 'BBCA.JK', code: 'BBCA', name: 'Bank Central Asia Tbk', sector: 'Finance', market: 'idx', currency: 'IDR' },
@@ -90,7 +195,7 @@ export function clearClientCache() {
 async function checkBackend() {
     if (backendAvailable !== null) return backendAvailable;
     try {
-        const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(4000) });
+        const res = await apiFetch('/health', { signal: AbortSignal.timeout(4000) });
         if (res.ok) {
             const j = await res.json();
             if (j.usdIdrRate) LIVE_USD_IDR = j.usdIdrRate;
@@ -107,7 +212,7 @@ async function checkBackend() {
 export async function loadUniverses() {
     if (!(await checkBackend())) return;
     try {
-        const res = await fetch(`${API_BASE}/universes?market=all`);
+        const res = await apiFetch('/universes?market=all');
         if (!res.ok) return;
         const data = await res.json();
         if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
@@ -185,7 +290,7 @@ export async function searchStocks(query, market = 'all') {
 
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
+            const res = await apiFetch(`/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
             if (res.ok) {
                 const data = await res.json();
                 const seen = new Set(localResults.map(s => s.symbol));
@@ -215,7 +320,7 @@ export async function fetchChartData(symbol, range = '6mo', interval = '1d') {
 
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`);
+            const res = await apiFetch(`/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`);
             if (res.ok) {
                 const json = await res.json();
                 const result = json.chart?.result?.[0];
@@ -268,7 +373,7 @@ export async function fetchQuote(symbol) {
 
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(symbol)}`);
+            const res = await apiFetch(`/quote?symbols=${encodeURIComponent(symbol)}`);
             if (res.ok) {
                 const json = await res.json();
                 if (json.usdIdrRate) LIVE_USD_IDR = json.usdIdrRate;
@@ -317,7 +422,7 @@ export async function fetchMultipleQuotes(symbols) {
             }
             const batchResults = await Promise.allSettled(
                 batches.map(batch =>
-                    fetch(`${API_BASE}/quote?symbols=${encodeURIComponent(batch.join(','))}`)
+                    apiFetch(`/quote?symbols=${encodeURIComponent(batch.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                 )
             );
@@ -361,7 +466,7 @@ export async function fetchAnalysis(symbol, period = '6mo') {
 
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/analyze/${encodeURIComponent(symbol)}?period=${period}`);
+            const res = await apiFetch(`/analyze/${encodeURIComponent(symbol)}?period=${period}`);
             if (res.ok) {
                 const data = await res.json();
                 if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
@@ -382,8 +487,8 @@ export async function fetchServerScreener(market = 'idx', sector = '', limit = 4
 
     if (await checkBackend()) {
         try {
-            const url = `${API_BASE}/screener?market=${encodeURIComponent(market)}&sector=${encodeURIComponent(sector)}&limit=${limit}`;
-            const res = await fetch(url);
+            const url = `/screener?market=${encodeURIComponent(market)}&sector=${encodeURIComponent(sector)}&limit=${limit}`;
+            const res = await apiFetch(url);
             if (res.ok) {
                 const data = await res.json();
                 if (data.usdIdrRate) LIVE_USD_IDR = data.usdIdrRate;
@@ -402,7 +507,7 @@ export async function fetchStablecoinOverview() {
     if (cached) return cached;
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/stablecoins/overview`);
+            const res = await apiFetch(`/stablecoins/overview`);
             if (res.ok) {
                 const data = await res.json();
                 setCache('stablecoins_overview', data);
@@ -420,7 +525,7 @@ export async function fetchMacroOverview() {
     if (cached) return cached;
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/macro/overview`);
+            const res = await apiFetch(`/macro/overview`);
             if (res.ok) {
                 const data = await res.json();
                 setCache('macro_overview', data);
@@ -440,7 +545,7 @@ export async function fetchMarketNews(category = 'all', symbol = '') {
     if (await checkBackend()) {
         try {
             const q = symbol ? `&symbol=${encodeURIComponent(symbol)}` : '';
-            const res = await fetch(`${API_BASE}/news?category=${encodeURIComponent(category)}${q}`);
+            const res = await apiFetch(`/news?category=${encodeURIComponent(category)}${q}`);
             if (res.ok) {
                 const data = await res.json();
                 setCache(cacheKey, data);
@@ -458,7 +563,7 @@ export async function fetchMethodology() {
     if (cached) return cached;
     if (await checkBackend()) {
         try {
-            const res = await fetch(`${API_BASE}/methodology`);
+            const res = await apiFetch(`/methodology`);
             if (res.ok) {
                 const data = await res.json();
                 setCache('methodology_catalog', data);
@@ -472,38 +577,38 @@ export async function fetchMethodology() {
 }
 
 export async function fetchPaperPortfolios() {
-    const res = await fetch(`${API_BASE}/paper/portfolios`);
+    const res = await apiFetch('/paper/portfolios');
     if (!res.ok) throw new Error('Gagal memuat portfolio paper');
     return res.json();
 }
 
 export async function fetchPaperPortfolio(id) {
-    const res = await fetch(`${API_BASE}/paper/portfolios/${id}`);
+    const res = await apiFetch(`/paper/portfolios/${id}`);
     if (!res.ok) throw new Error('Gagal memuat detail portfolio');
     return res.json();
 }
 
 export async function fetchPaperTrades(id) {
-    const res = await fetch(`${API_BASE}/paper/portfolios/${id}/trades`, { credentials: 'same-origin' });
+    const res = await apiFetch(`/paper/portfolios/${id}/trades`);
     if (!res.ok) throw new Error('Gagal memuat riwayat transaksi');
     return res.json();
 }
 
 export async function fetchPaperOrders(id) {
-    const res = await fetch(`${API_BASE}/paper/portfolios/${id}/orders`, { credentials: 'same-origin' });
+    const res = await apiFetch(`/paper/portfolios/${id}/orders`);
     if (!res.ok) throw new Error('Gagal memuat pending orders');
     return res.json();
 }
 
 export async function cancelPaperOrder(portfolioId, orderId) {
-    const res = await fetch(`${API_BASE}/paper/portfolios/${portfolioId}/orders/${orderId}`, { method: 'DELETE', credentials: 'same-origin' });
+    const res = await apiFetch(`/paper/portfolios/${portfolioId}/orders/${orderId}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Gagal membatalkan order');
     return data;
 }
 
 export async function createPaperPortfolio(name, initialCash, market = 'idx') {
-    const res = await fetch(`${API_BASE}/paper/portfolios`, {
+    const res = await apiFetch('/paper/portfolios', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, initialCash, market }),
     });
@@ -512,7 +617,7 @@ export async function createPaperPortfolio(name, initialCash, market = 'idx') {
 }
 
 export async function submitPaperOrder(portfolioId, order) {
-    const res = await fetch(`${API_BASE}/paper/portfolios/${portfolioId}/orders`, {
+    const res = await apiFetch(`/paper/portfolios/${portfolioId}/orders`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(order),
     });
@@ -521,7 +626,7 @@ export async function submitPaperOrder(portfolioId, order) {
 }
 
 export async function fetchResearchDesk(symbol, period = '6mo') {
-    const res = await fetch(`${API_BASE}/research/${encodeURIComponent(symbol)}?period=${period}`);
+    const res = await apiFetch(`/research/${encodeURIComponent(symbol)}?period=${period}`);
     if (!res.ok) throw new Error((await res.json()).detail || 'Research desk gagal');
     return res.json();
 }

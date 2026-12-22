@@ -1651,3 +1651,12 @@ body:not([data-page=discover]) #discover-results { display:none; }
  .workspace-nav::before { content:'NQ / WORKSPACE'; padding:12px; color:var(--accent-cyan); font:600 .8rem var(--font-mono); }
 }
 @media(max-width:900px){ .main-layout { padding-bottom:84px; } .mobile-bottom-nav button { min-height:44px; } #btn-logout { font-size:.8rem; } }
+
+/* ── Mobile safe areas (PWA & Android WebView edge-to-edge) ── */
+@supports (padding: env(safe-area-inset-top)) {
+  #app { min-height: 100dvh; }
+  .header { padding-top: calc(10px + env(safe-area-inset-top)); }
+  .auth-shell { padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .modal-backdrop { padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .mobile-bottom-nav { padding-bottom: calc(7px + env(safe-area-inset-bottom)); }
+}

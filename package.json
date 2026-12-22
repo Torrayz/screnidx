@@ -10,13 +10,18 @@
     "start": ".venv/bin/python server.py & vite",
     "build": "vite build",
     "test:browser": "node tests/browser_smoke.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "android:build": "python3 scripts/build_android.py",
+    "android:debug": "python3 scripts/build_android.py --debug"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "playwright": "^1.65.1",
     "vite": "^7.3.1"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "cors": "^2.8.6",
     "express": "^4.21.2",
     "lightweight-charts": "^5.1.0",
